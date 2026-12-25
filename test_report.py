@@ -296,6 +296,48 @@ class EarlierFilesTests(ReportCase):
                 self.assertEqual((self.code, {f: self.text(f) for f in os.listdir(self.path("c"))}), (1, before), self.out)
             self.fake.rest = real
 
+    def while_reading(self, change):
+        """Run list, and let a person do something to a file halfway through."""
+        real, self.left = self.fake.rest, 3
+
+        def rest(*args):
+            self.left -= 1
+            if not self.left:
+                change()
+            return real(*args)
+        self.fake.rest = rest
+        self.list()
+        self.fake.rest = real
+        self.assertEqual((self.code, self.left < 0), (0, True), self.out)
+
+    def test_a_file_saved_while_the_list_is_made_is_kept(self):
+        self.account("Harbor", self.ana)
+        self.org.add("Contact", Name="Dee", OwnerId=self.ana)
+        for name in ("owner_plan.csv", "left_behind.csv"):
+            for encoding in ("utf-8", "utf-16"):  # one that can't be read may hold work too
+                with self.subTest(name=name, encoding=encoding):
+                    self.list()
+                    text = self.text(name).replace("Ana Ortiz", "Ana, ask Bo").encode(encoding)
+
+                    def save():
+                        with open(self.path(f"c/{name}"), "wb") as f:
+                            f.write(text)
+                    self.while_reading(save)
+                    self.assertIn(self.kept(name), self.out)
+                    old = self.path(f"c/{name}".replace(".csv", "_old_1.csv"))
+                    with open(old, "rb") as f:
+                        self.assertEqual(f.read(), text)
+                    os.unlink(old)
+
+    def test_a_file_that_came_or_went_while_the_list_was_made(self):
+        self.account("Harbor", self.ana)
+        self.while_reading(lambda: self.put("owner_plan.csv", "name\nmine\n"))
+        self.assertIn("There is no telling whether your last owner_plan.csv was changed by hand, so it's kept as", self.out)
+        self.assertEqual(self.text("owner_plan_old_1.csv"), "name\nmine\n")
+        self.while_reading(lambda: os.unlink(self.path("c/owner_plan.csv")))
+        self.assertNotIn("kept as", self.out)
+        self.assertEqual(len(self.rows()), 1)
+
 
 class NextStepTests(CrmCase):
     def test_it_says_how_to_go_on_when_there_is_something_to_approve(self):

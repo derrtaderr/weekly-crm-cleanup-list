@@ -36,10 +36,10 @@ def cmd_list(args):
     out = {name: os.path.join(args.out, name) for name in ("list.md", "owner_plan.csv", "left_behind.csv", "last_run.json")}
     if not files.ours(out["list.md"], report.TITLE):
         raise not_ours(out["list.md"])
-    earlier = {}
     for name, columns in CSVS.items():
         try:
-            earlier[name] = files.read_csv(out[name], columns, "") if os.path.exists(out[name]) else []
+            if os.path.exists(out[name]):
+                files.read_csv(out[name], columns, "")
         except files.WrongFile:
             raise not_ours(out[name]) from None
     sf = salesforce.connect()
@@ -51,13 +51,13 @@ def cmd_list(args):
     os.makedirs(args.out, exist_ok=True)
     print("\n".join([f"Cleanup list for {clean(me['org_name'])}, {args.today}", *report.summary(crm, change), ""]))
     wrote = (last or {}).get("wrote", {})
-    for name, rows in earlier.items():
-        if rows and wrote.get(name) != files.digest(rows):
+    files.save(out["list.md"], report.markdown(crm, change, stays, me["org_name"]))
+    for name, rows in (("left_behind.csv", report.left_rows(crm, stays)),
+                       ("owner_plan.csv", report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))):
+        if changed(out[name], CSVS[name], wrote.get(name)):  # looked at only now, because someone may have saved it while we were reading
             why = f"Your last {name} was changed by hand" if name in wrote else f"There is no telling whether your last {name} was changed by hand"
             print(f"{why}, so it's kept as {keep_aside(out[name])}.")
-    files.save(out["list.md"], report.markdown(crm, change, stays, me["org_name"]))
-    files.save_csv(out["left_behind.csv"], report.LEFT, report.left_rows(crm, stays))
-    files.save_csv(out["owner_plan.csv"], report.PLAN, report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))
+        files.save_csv(out[name], CSVS[name], rows)
     wrote = {name: files.digest(files.read_csv(out[name], columns, "")) for name, columns in CSVS.items()}
     weekly.save(out["last_run.json"], me["org"], args.today, change, wrote)
     print(f"Read {out['list.md']}")
@@ -71,6 +71,17 @@ def cmd_list(args):
 
 def not_ours(path):
     return Problem(f"{path} is there already and wasn't made by this tool. Use another folder.")
+
+
+def changed(path, columns, wrote):
+    """Whether a CSV file holds anything but what this tool wrote. One that can't be read may."""
+    try:
+        rows = files.read_csv(path, columns, "")
+    except FileNotFoundError:
+        return False
+    except Problem:
+        return True
+    return bool(rows) and files.digest(rows) != wrote
 
 
 def keep_aside(path):
