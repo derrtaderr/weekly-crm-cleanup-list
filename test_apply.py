@@ -346,5 +346,17 @@ class TerminalTests(ApplyCase):
         self.assertEqual(self.owner(self.acct), self.mia)
 
 
+class RequestTests(ApplyCase):
+    def test_the_readme_is_right_about_how_many_requests_a_row_takes(self):
+        self.approve()
+        for flags, most in (((), 3), (("--write",), 7)):
+            self.fake.hits = 0
+            self.apply(*flags)
+            self.assertEqual(self.code, 0, self.out)
+            self.assertLessEqual(self.fake.hits - 1, 2 * most)  # one call asks which org this is
+        with open(os.path.join(os.path.dirname(os.path.abspath(cleanup.__file__)), "README.md"), encoding="utf-8") as f:
+            self.assertIn("about 3 requests to Salesforce for each approved row, and `--write` up to 7", f.read())
+
+
 if __name__ == "__main__":
     unittest.main()
