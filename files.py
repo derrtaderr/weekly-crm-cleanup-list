@@ -59,3 +59,14 @@ def read_csv(path, needs, hint):
                     if any((v if isinstance(v, str) else "".join(v or ())).strip() for v in row.values())]
         except UnicodeDecodeError:
             raise Problem(f"{path} was saved in an older text format. Save it again as CSV UTF-8.") from None
+
+
+def ours(path, start):
+    """Whether a file isn't there yet, or starts the way this tool starts it, so it may be replaced."""
+    if not os.path.exists(path):
+        return True
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        first = f.readline().rstrip("\r\n")
+    if isinstance(start, str):
+        return first.startswith(start)
+    return any(next(csv.reader([first], delimiter=d), None) == start for d in ",;\t")
