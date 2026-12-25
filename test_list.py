@@ -273,6 +273,46 @@ class DuplicateTests(CrmCase):
         self.add("Ridge", "ridge.example")
         self.assertEqual(self.pairs(), [("likely", "Ridge", "Something else")])
 
+    def test_parent_and_child_are_not_duplicates(self):
+        top = self.add("Tidal Group", "tidal.example")
+        child = self.add("Tidal", "tidal.example", ParentId=top)
+        self.add("Tidal", "tidal.example", ParentId=child)  # the same name as its parent
+        self.assertEqual(self.pairs(), [])
+
+    def test_a_parent_added_later_counts_too(self):
+        child = self.add("Tidal", "tidal.example")
+        self.org.get("Account", child)["ParentId"] = self.add("Tidal Group", "tidal.example")
+        self.assertEqual(self.pairs(), [])
+
+    def test_two_children_of_one_parent_count_only_if_they_have_one_name(self):
+        top = self.add("Tidal Group", "group.example")
+        for name in ("Tidal UK", "Tidal France", "Tidal UK Ltd"):
+            self.add(name, "tidal.example", ParentId=top)
+        self.assertEqual(self.pairs(), [("likely", "Tidal UK Ltd", "Tidal UK")])
+
+    def test_an_unlinked_account_is_still_compared_with_a_family(self):
+        top = self.add("Tidal Group", "tidal.example")
+        self.add("Tidal UK", "tidal.example", ParentId=top)
+        self.add("Tidal copy", "tidal.example")
+        self.assertEqual(self.pairs(), [("likely", "Tidal copy", "Tidal Group")])
+
+    def test_a_parent_you_can_not_see_and_parents_in_a_circle(self):
+        top = self.add("Hidden top")
+        for name in ("Tidal UK", "Tidal France"):
+            self.add(name, "tidal.example", ParentId=top)
+        self.org.hide(top)
+        a, b = self.add("Loop A", "loop.example"), self.add("Loop B", "loop.example")
+        self.org.get("Account", a)["ParentId"], self.org.get("Account", b)["ParentId"] = b, a
+        self.assertEqual(self.pairs(), [])
+
+    def test_open_deals_on_both_are_counted(self):
+        a, b = self.add("A", "a.example"), self.add("B", "a.example")
+        for account, n in ((a, 2), (b, 1)):
+            for i in range(n):
+                self.deal(f"D{i}", account)
+        self.deal("Won", b, IsClosed=True)
+        self.assertEqual({r: self.read().open_deals(r) for r in (a, b)}, {a: 2, b: 1})
+
 
 if __name__ == "__main__":
     unittest.main()
