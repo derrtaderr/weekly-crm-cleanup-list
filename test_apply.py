@@ -312,8 +312,6 @@ class ShownMoveTests(ApplyCase):
 
     def test_the_other_rows_go_on(self):
         self.approve()
-        self.on(self.ana)
-        self.off(self.ana)
         self.apply()
         self.org.get("User", self.bo)["IsActive"] = False
         self.org.get("Account", self.org.get("Opportunity", self.deal_id)["AccountId"])["OwnerId"] = self.mia

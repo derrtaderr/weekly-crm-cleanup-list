@@ -99,40 +99,40 @@ class UndoLog:
         self.write(eid, state="writing", org=self.org, **fields)
         return eid
 
-    def settle(self, sf, user):
+    def settle(self, sf):
         """Finish the records an earlier run left open, by looking at what Salesforce has now.
 
-        Returns how many are still unknown. Each of those is printed with what to do about it.
+        Returns whether a write may still be on its way, which holds up everything, and the records that can't be
+        settled, which hold up only themselves. Each of those is printed with what to do about it.
         """
         open_ones = [i for i, e in self.entries.items() if e["state"] in ("writing", "undoing")]
-        count = Counter()
+        count, waiting, held = Counter(), False, set()
         for eid in open_ones:
-            e, now, why = self.entries[eid], None, None
+            e, why = self.entries[eid], None
             undoing = e["state"] == "undoing"
             wanted = e["old"] if undoing else e["new"]
             over = dt.datetime.fromisoformat(e["at"]) + dt.timedelta(seconds=WAIT)
-            if e["user"] != user:
-                why = "An unfinished run by another Salesforce user left this. Run it again as that user."
-            else:
-                now = owner_of(sf, e["record"])
-                if now != wanted and dt.datetime.now(dt.timezone.utc) < over:
-                    why = ("An earlier run got no clear answer, and the write may still finish. "
-                           f"Wait until {over.astimezone():%H:%M} and run this again. {self.keep()}")
-                elif not now:
-                    why = f"An earlier run got no clear answer. {HIDDEN} Run it again as a user who can see it."
-            if why:
-                count["unknown"] += 1
-                print(f"UNKNOWN: {named(e['record'])}. {why}")
-            elif now == wanted:
+            now = owner_of(sf, e["record"])
+            if now == wanted:
                 count["found"] += 1
                 self.write(eid, **({"state": "undone"} if undoing else {"state": "done", "found": True}))
-            else:
+            elif dt.datetime.now(dt.timezone.utc) < over:
+                waiting = True
+                why = (f"and the write may still finish. Wait until {over.astimezone():%H:%M} and run this again. {self.keep()}")
+            elif now:
                 count["not written"] += 1
                 self.write(eid, state="kept" if undoing else "not written")
+            else:
+                held.add(e["record"])
+                why = ("and you can't see the record, or it was deleted for good. Only this record is held up. Run this as a user who can see it. "
+                       "If it was deleted for good, there is nothing left to do.")
+            if why:
+                count["unknown"] += 1
+                print(f"UNKNOWN: {named(e['record'])}. An earlier run got no clear answer, {why}")
         if open_ones:
             print(f"An earlier run left {len(open_ones)} unfinished: {count['found']} found in Salesforce, "
                   f"{count['not written']} not written, {count['unknown']} unknown.")
-        return count["unknown"]
+        return waiting, held
 
     def keep(self):
         """What to say while a write is unknown. Another undo record knows nothing of it, so it would not wait."""
@@ -154,8 +154,9 @@ def sound(e):
 
 
 def owner_of(sf, record):
-    """Who owns a record now, or None if this user can't read it."""
-    rows = sf.find(kind_of(record), ["OwnerId"], "Id", [record])
+    """Who owns a record now, or owned it when it was deleted or merged away. None if this user can't read it."""
+    kind = kind_of(record)
+    rows = sf.find(kind, ["OwnerId"], "Id", [record]) or sf.find(kind, ["OwnerId"], "Id", [record], also="IsDeleted = true", deleted=True)
     return rows[0]["OwnerId"] if rows else None
 
 

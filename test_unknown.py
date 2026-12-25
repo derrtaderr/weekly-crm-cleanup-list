@@ -156,35 +156,65 @@ class CrashTests(UnknownCase):
         self.assertEqual(self.states(), ["not written", "done"])
         self.assertIn("1 moved, 1 skipped.", self.out)
 
-    def test_a_record_that_is_hidden_now_can_not_be_settled(self):
-        self.die_after_the_write()
-        self.much_later()
-        before = self.log()
-        self.org.hide(self.deal_id)
-        self.apply("--write")
-        self.assertEqual((self.code, self.fake.writes, self.log()), (1, [], before), self.out)
-        self.assertIn("It was deleted, or you can't see it, so there is no telling.", self.out)
-        self.org.hidden.clear()
-        self.apply("--write")
-        self.assertEqual(self.code, 0, self.out)
-
-    def test_another_users_unfinished_write_is_left_alone(self):
-        self.die_after_the_write()
-        self.much_later()
-        before, first = self.log(), self.org.user_id
-        self.org.user_id = self.user("Second Admin")
-        self.apply("--write")
-        self.assertEqual((self.code, self.fake.writes, self.log()), (1, [], before))
-        self.assertIn("An unfinished run by another Salesforce user left this. Run it again as that user.", self.out)
-        self.org.user_id = first
-        self.apply("--write")
-        self.assertEqual(self.code, 0, self.out)
-
     def test_ctrl_c_is_one_plain_line(self):
         with mock.patch.object(salesforce.Salesforce, "set_owner", side_effect=KeyboardInterrupt):
             self.apply("--write")
         self.assertEqual(self.code, 130)
         self.assertIn("Stopped. Run the same command again to pick up where it left off.", self.out)
+
+
+class OutOfReachTests(UnknownCase):
+    """A write that was never settled, on a record that is gone or out of sight. It may hold up that record and nothing else."""
+
+    def next_week(self, *names):
+        self.much_later()
+        self.approve(*names)
+        self.write()
+
+    def test_a_record_that_was_deleted_or_merged_since_is_settled_from_the_recycle_bin(self):
+        for die, state in ((self.die_after_the_write, "done"), (lambda: self.die_in("set_owner"), "not written")):
+            with self.subTest(state=state):
+                deal = self.org.get("Opportunity", self.deal_id)
+                deal.update(OwnerId=self.ana, IsDeleted=False)
+                self.org.get("Account", self.acct)["OwnerId"] = self.ana
+                self.approve()
+                self.apply()
+                die()
+                deal["IsDeleted"] = True
+                self.next_week("Copper")
+                self.assertEqual((self.code, self.states()), (0, [state, "done"]), self.out)
+                self.assertNotIn("UNKNOWN", self.out)
+                self.write()
+                self.assertNotIn("earlier run", self.out, "it is settled for good")
+                os.unlink(self.path("c/undo.jsonl"))
+
+    def test_someone_else_can_settle_it(self):
+        self.die_after_the_write()
+        self.org.user_id = self.user("Second Admin")
+        self.apply("--write")
+        self.assertEqual((self.code, self.states()), (0, ["done", "done"]), self.out)
+
+    def test_a_hidden_record_holds_up_only_itself(self):
+        self.die_after_the_write()
+        self.org.hide(self.deal_id)
+        self.next_week("Copper")
+        self.assertEqual((self.code, self.states(), self.owner(self.acct)), (0, ["writing", "done"], self.mia), self.out)
+        self.assertIn(f"UNKNOWN: deal {self.deal_id}. An earlier run got no clear answer, and you can't see the record, or it was deleted for good. Only "
+                      "this record is held up. Run this as a user who can see it. If it was deleted for good, there is nothing left to do.", self.out)
+        self.org.hidden.clear()
+        self.write()
+        self.assertEqual((self.code, self.states()), (0, ["done", "done"]), self.out)
+
+    def test_a_row_for_the_held_up_record_is_not_written(self):
+        self.die_in("set_owner")
+        self.much_later()
+        real = self.fake.rest
+        self.fake.rest = lambda *a: self.org.hidden.clear() or real(*a)  # seen again right after it was looked for
+        with mock.patch.object(undo_record, "owner_of", lambda *a: None):
+            self.apply("--write")
+        self.assertEqual((self.code, self.owner(self.deal_id), self.owner(self.acct)), (1, self.ana, self.mia), self.out)
+        self.assertIn(f"Line 2, deal {self.deal_id}: UNKNOWN. An earlier write to it was never settled, so it's left alone.", self.out)
+        self.assertIn("1 moved, 1 unknown.", self.out)
 
 
 if __name__ == "__main__":
