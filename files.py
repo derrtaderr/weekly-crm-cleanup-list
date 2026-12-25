@@ -30,6 +30,11 @@ def safe_cell(value):
     return text
 
 
+def without_marks(text):
+    """The text of a cell without the apostrophes that safe_cell put before a formula."""
+    return re.sub(rf"'(?=[\s\"']*[{FORMULA}])", "", text)
+
+
 def save(path, text, encoding="utf-8"):
     """Write next to the target, then swap it in, so a failure never leaves half a file. Only you can read it."""
     tmp = path + ".part"

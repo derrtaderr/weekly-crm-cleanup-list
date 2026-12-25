@@ -112,7 +112,7 @@ class Held(Problem):
 def same_text(a, b):
     """Whether two names are the same, however a spreadsheet or a person typed them."""
     def plain(text):
-        text = clean(text or "")
+        text = clean(files.without_marks(text or ""))
         return unicodedata.normalize("NFC", (text[1:] if text[:1] == "'" else text).casefold())
     return plain(a) == plain(b)
 
@@ -162,7 +162,7 @@ class Move:
             raise Skip("Since the plan was made someone else owns it now. Run list again.")
         if self.row.get("IsClosed"):
             raise Skip("The deal was closed since the plan was made.")
-        if not same_text(files.safe_cell(self.row["Name"]), row["name"]):
+        if not same_text(self.row["Name"], row["name"]):
             raise Skip("It has another name now than in the plan. Run list again.")
         old = sf.find("User", ["Name", "IsActive", "UserType"], "Id", [self.row["OwnerId"]])
         if not old:
