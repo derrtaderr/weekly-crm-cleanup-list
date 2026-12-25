@@ -286,15 +286,17 @@ class Before:
         rows = self.sf.find(self.kind, ["OwnerId", *self.fields], "Id", [self.id])  # last, so little time passes before the write
         return rows and rows[0], {d["Id"]: d["OwnerId"] for d in deals}
 
-    def wrong(self, owner):
-        """What isn't right after the write. Empty means the new owner shows and nothing else moved."""
+    def after(self):
+        """The owner after the write, or None if the record can't be read, and what else changed."""
         now, deals = self._look()
         if not now:
-            return ["it can't be read any more"]
-        out = [] if now["OwnerId"] == owner else ["it has another owner than the one it was given"]
-        out += [f"its {name} changed" for f, name in WATCHED.items() if f in self.fields and now[f] != self.record[f]]
+            return None, []
+        out = [f"its {name} changed" for f, name in WATCHED.items() if f in self.fields and now[f] != self.record[f]]
         moved = sum(d in deals and deals[d] != was for d, was in self.deals.items())
-        return out + ([f"{moved} of its open deals changed owner too"] if moved else [])
+        return now["OwnerId"], out + ([f"{moved} of its open deals changed owner too"] if moved else [])
+
+
+LOOK = "Automation in your org may have done this. Look at the record."
 
 
 def send(sf, log, entry, record, owner, refused):
@@ -335,13 +337,15 @@ def move_row(sf, log, move, **who):
         raise Unknown(f"{e} If the same row fails again, clear its yes, look at a new dry run and carry on with the others.") from None
     save_done(log, entry, state="done", **({"found": True} if found else {}))
     try:
-        wrong = before.wrong(move.new["Id"])
+        owner, wrong = before.after()
+        if owner != move.new["Id"]:
+            wrong = ["it has another owner than the one it was given" if owner else "it can't be read any more", *wrong]
         if not wrong and not found:
             log.write(entry, verified=True)
     except Problem as e:
         wrong = [str(e).rstrip(".")]
     if wrong:
-        return "not checked", f"MOVED BUT NOT CHECKED: {'; '.join(wrong)}. Automation in your org may have done this. Look at the record."
+        return "not checked", f"MOVED BUT NOT CHECKED: {'; '.join(wrong)}. {LOOK}"
     if found:
         return "found", ("Found with the new owner after Salesforce gave no clear answer. Someone may have done it by hand, so undo will leave "
                          "it to you.")
@@ -447,36 +451,36 @@ def undo_rows(sf, log, moves, args):
     print()
     for name, n in off.items():
         print(clean(f"Expect this to fail for {report.count(n, 'record')}: {name}{report.OFF}"))
-    kinds = (first, "already back", "left for you", "not undone", "unknown")
+    kinds = (first, "not checked", "already back", "left for you", "not undone", "unknown")
     print(tally(count, kinds) if args.write else f"\nDry run. Nothing was written. {tally(count, kinds)}")
     if count["would go back"]:
         print("If that is right, run the same command again with --write.")
-    return 1 if count["left for you"] or count["not undone"] or count["unknown"] else 0
+    return 1 if set(count) - {first, "already back"} else 0
 
 
 def undo_one(sf, log, eid, e, write, off):
     """Give one record back. Returns what happened, as a kind to count and words to print."""
-    kind = salesforce.kind_of(e["record"])
-    found = sf.find(kind, ["Name", "OwnerId"] + ["IsClosed"] * (kind == "Opportunity"), "Id", [e["record"]])
-    if not found:
+    kind, place = salesforce.kind_of(e["record"]), undo_record.named(e["record"])
+    people = jobs.by_id(sf.find("User", ["Name", "IsActive"], "Id", [e["old"], e["new"]]))
+    before = Before(sf, kind, e["record"])  # last, so little time passes before the write
+    row = before.record
+    if not row:
         raise Problem(undo_record.HIDDEN + " Run undo again as someone who can see it.")
-    row = found[0]
     if row["OwnerId"] == e["old"]:
         if write:
             log.write(eid, state="undone")
-        return "already back", f"{undo_record.named(e['record'])}: already back with the old owner."
+        return "already back", f"{place}: already back with the old owner."
     if e.get("found"):
-        return "left for you", (f"{undo_record.named(e['record'])}: LEFT FOR YOU. Salesforce never confirmed that this tool moved it, so someone may "
-                                "have done it by hand. Look at the record.")
+        return "left for you", (f"{place}: LEFT FOR YOU. Salesforce never confirmed that this tool moved it, so someone may have done it by hand. "
+                                "Look at the record.")
     if row["OwnerId"] != e["new"]:
         raise Problem("Someone gave it another owner since, so it's left alone.")
     if row.get("IsClosed"):
         raise Problem("The deal was closed since, so it's left alone.")
-    people = jobs.by_id(sf.find("User", ["Name", "IsActive", "UserType"], "Id", [e["old"], e["new"]]))
     name = {k: people[e[k]]["Name"] if e[k] in people else "someone you can't see" for k in ("old", "new")}
     words = clean(f"{row['Name']} ({e['record']}): {name['new']} -> {name['old']}")
     if not write:
-        if not jobs.works(people.get(e["old"])):
+        if e["old"] in people and not people[e["old"]]["IsActive"]:
             off[name["old"]] += 1
         return "would go back", words
     log.write(eid, state="undoing")
@@ -487,15 +491,17 @@ def undo_one(sf, log, eid, e, write, off):
     except Problem as p:
         raise Problem(f"{p} {STAYS}", stop=p.stop) from None
     try:
-        now = undo_record.owner_of(sf, e["record"])
+        owner, changed = before.after()
     except Problem:
-        now = None
-    if not now:
+        owner, changed = None, []
+    if not owner:
         raise Unknown(f"Salesforce took the change, but the record can't be read again to check it. Run the same command again. {log.keep()}")
-    if now != e["old"]:
+    if owner != e["old"]:
         log.write(eid, state="kept")
         raise Problem("Salesforce took the change, but the record doesn't show the old owner. Look at the record.")
     save_done(log, eid, state="undone")
+    if changed:
+        return "not checked", f"{place}: UNDONE BUT NOT CHECKED: {'; '.join(changed)}. {LOOK}"
     return "undone", f"{words}. Undone and checked."
 
 
