@@ -213,10 +213,14 @@ class Crm:
 
     def _family(self, a, b):
         """Whether two accounts were linked on purpose: one is above the other, or they share a top parent under two names."""
-        above_a, above_b = self._above(a), self._above(b)
-        if a["Id"] in above_b or b["Id"] in above_a:
+        if self.linked(a, b):
             return True
+        above_a, above_b = self._above(a), self._above(b)
         return bool(above_a and above_b) and above_a[-1] == above_b[-1] and name_key(a["Name"]) != name_key(b["Name"])
+
+    def linked(self, a, b):
+        """Whether one of two accounts is somewhere above the other."""
+        return a["Id"] in self._above(b) or b["Id"] in self._above(a)
 
     def _above(self, account):
         """The ids of an account's parent, its parent's parent and so on."""

@@ -73,7 +73,7 @@ def since(crm, change):
 
 
 def unseen(change):
-    return list(dict.fromkeys((u.key.split(":")[1], u.name) for u in change.unsure))
+    return list(dict.fromkeys((u.key.split(":")[1], u.name, u.why) for u in change.unsure))
 
 
 def summary(crm, change):
@@ -101,8 +101,8 @@ def markdown(crm, change, stays, org_name):
     if change.fixed:
         out += ["## Fixed since the last run", "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in fixed(change))]
     if change.unsure:
-        out += ["## Can't tell", "These were on the last list. Their records were deleted for good, or your Salesforce user can't see them or their "
-                "owner any more, so they aren't called fixed.", "\n".join(f"- **{md(name)}** ({rid})" for rid, name in unseen(change))]
+        out += ["## Can't tell", "These were on the last list. They aren't on this one, and they aren't called fixed.",
+                "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in unseen(change))]
     return "\n\n".join(out) + "\n"
 
 

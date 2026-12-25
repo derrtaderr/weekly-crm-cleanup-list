@@ -162,8 +162,8 @@ class StatusTests(ReportCase):
                       "A person has to choose. *Still open since 2026-12-14.*", md)
         self.assertIn("Is this still alive? *New.*", md)
         self.assertIn(f"## Fixed since the last run\n\n- **Copper** ({fixed}): now with Bo Diaz", md)
-        self.assertIn(f"## Can't tell\n\nThese were on the last list. Their records were deleted for good, or your Salesforce user can't see "
-                      f"them or their owner any more, so they aren't called fixed.\n\n- **Ridge** ({hidden})", md)
+        self.assertIn(f"## Can't tell\n\nThese were on the last list. They aren't on this one, and they aren't called fixed.\n\n- **Ridge** ({hidden}): "
+                      "deleted for good, or you can't see it or its owner", md)
         self.assertEqual(self.rows()[0]["status"], "still open since 2026-12-14")
 
     def test_a_deal_with_two_problems_is_counted_once(self):
