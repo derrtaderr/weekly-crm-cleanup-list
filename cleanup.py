@@ -23,6 +23,7 @@ def cmd_list(args):
     me = sf.whoami()
     crm = jobs.Crm(sf, args.today)
     os.makedirs(args.out, exist_ok=True)
+    files.save(os.path.join(args.out, "list.md"), report.markdown(crm, me["org_name"]))
     files.save_csv(os.path.join(args.out, "owner_plan.csv"), report.PLAN, report.plan_rows(crm, me["org"], uuid.uuid4().hex[:12]))
     return 0
 

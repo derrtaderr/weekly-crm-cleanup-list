@@ -51,5 +51,78 @@ class PlanFileTests(ReportCase):
         self.assertEqual((self.code, self.out), (1, "Salesforce couldn't answer (HTTP 503). Try again later.\n"))
 
 
+class ListFileTests(ReportCase):
+    def md(self):
+        self.list()
+        self.assertEqual(self.code, 0, self.out)
+        return self.text("list.md")
+
+    def section(self, title):
+        return self.md().split(f"## {title}\n")[1].split("\n## ")[0]
+
+    def test_people_who_left(self):
+        mia = self.user("Mia")
+        self.org.get("User", self.ana)["ManagerId"] = mia
+        deal = self.deal("Renewal", self.account("Harbor", self.bo), self.ana, CloseDate="2026-12-01")
+        self.deal("Alone", None, self.gone("Cy"))
+        self.org.add("Contact", Name="Dee", OwnerId=self.ana)
+        self.org.add("Contact", Name="Zoe", OwnerId=self.ana)
+        self.org.add("Task", Subject="Call back", OwnerId=self.ana)
+        said = self.section("1. People who left")
+        self.assertIn("### Ana Ortiz\n", said)
+        self.assertIn(f"- Deal **Renewal** ({deal}), closes 2026-12-01. New owner: **Bo Diaz**. Owns the account. Also 20 days past its close date.", said)
+        self.assertIn("Moving these normally can't be undone. Ana Ortiz's login is off, and Salesforce refuses to give a record back to a "
+                      "login that is off.", said)
+        self.assertIn("Stays with Ana Ortiz, because this tool doesn't move it: 2 contacts (Dee, Zoe), 1 open task (Call back).", said)
+        self.assertIn("New owner: **you choose**. No active account owner and no active manager.", said)
+        self.assertIn("Nothing else is still with Cy.", said)
+
+    def test_stale_deals_by_rep(self):
+        deal = self.deal("Renewal", None, self.bo, CloseDate="2026-12-01", LastActivityDate="2026-12-10")
+        self.deal("Hers", None, self.ana, CloseDate="2026-12-01")
+        said = self.section("2. Stale deals")
+        self.assertIn(f"### Bo Diaz\n\n- **Renewal** ({deal}), 20 days past its close date (2026-12-01). What is the new close date?", said)
+        self.assertNotIn("Hers", said)
+
+    def test_a_rep_you_can_not_see_or_whose_login_is_off(self):
+        robot = self.gone("Robot", UserType="AutomatedProcess")
+        hidden = self.user("X")
+        for owner in (robot, hidden):
+            self.deal("D", None, owner, CloseDate="2026-12-01")
+        self.org.hide(hidden)
+        said = self.section("2. Stale deals")
+        self.assertIn("### Robot (login is off)", said)
+        self.assertIn("### Someone you can't see", said)
+
+    def test_duplicates_side_by_side(self):
+        old = self.account("Harbor", self.bo, Website="harbor.example", CreatedDate="2021-12-21T00:00:00.000+0000", LastActivityDate="2026-12-01")
+        new = self.account("HA Group", self.bo, Website="harbor.example", CreatedDate="2026-12-11T00:00:00.000+0000")
+        self.deal("Renewal", old, self.bo)
+        said = self.section("3. Duplicate accounts")
+        self.assertIn(f"""### Likely
+
+- **HA Group** and **Harbor**. Same website domain (harbor.example).
+  - HA Group ({new}): 10 days old, 0 open deals, no activity logged
+  - Harbor ({old}): 5 years old, 1 open deal, last activity 2026-12-01
+""", said)
+        self.assertNotIn("### Possible", said)
+
+    def test_a_clean_crm(self):
+        self.account("Harbor", self.bo)
+        md = self.md()
+        self.assertEqual(md.count("Nothing here."), 3)
+
+    def test_owners_you_can_not_see_are_said(self):
+        self.account("Harbor", self.ana)
+        self.org.hide(self.ana)
+        self.assertIn("1 record has an owner your Salesforce user can't see. If that person left, it isn't on this list.", self.md())
+
+    def test_text_from_the_crm_can_not_add_links_or_html(self):
+        self.account("![x](http://evil.example/a.png) <img src=y> **b** `c` \\\n# Big\x1b[2J", self.ana)
+        md = self.md()
+        self.assertIn(r"!\[x\](http://evil.example/a.png) \<img src=y\> \*\*b\*\* \`c\` \\ # Big\[2J", md)
+        self.assertNotIn("\n# Big", md)
+
+
 if __name__ == "__main__":
     unittest.main()
