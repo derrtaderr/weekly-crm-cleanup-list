@@ -119,10 +119,18 @@ class ListFileTests(ReportCase):
         md = self.md()
         self.assertEqual(md.count("Nothing here."), 3)
 
-    def test_owners_you_can_not_see_are_said(self):
+    def test_owners_you_can_not_see_are_said_first(self):
         self.account("Harbor", self.ana)
         self.org.hide(self.ana)
-        self.assertIn("1 record has an owner your Salesforce user can't see. If that person left, it isn't on this list.", self.md())
+        self.assertTrue(self.section("1. People who left").startswith(
+            "\n**1 record couldn't be checked.** Your Salesforce user can't see who owns it, so there is no telling whether that person left."))
+        self.assertIn("People who left: 0 people with 0 open deals and 0 accounts\nNot checked: 1 record, because you can't see who owns it\n", self.out)
+        self.assertNotIn("Nothing here.", self.section("1. People who left"))
+        self.assertIn("Nothing found in what could be checked.", self.section("1. People who left"))
+        self.account("Copper", self.ana)
+        self.assertIn("**2 records couldn't be checked.** Your Salesforce user can't see who owns them", self.section("1. People who left"))
+        self.org.hidden.clear()
+        self.assertNotIn("checked", self.md() + self.out)
 
     def test_text_from_the_crm_can_not_add_links_or_html(self):
         self.account("![x](http://evil.example/a.png) <img src=y> **b** `c` \\\n# Big\x1b[2J", self.ana)
