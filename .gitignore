@@ -1,11 +1,10 @@
 __pycache__/
 *.pyc
-report.md
+cleanup/
 demo-out/
 undo*.jsonl
-plan*.csv
-export/
-fixes/
+owner_plan*.csv
+left_behind*.csv
+last_run*.json
+*.shown
 *.part
-before.md
-after.md

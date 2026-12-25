@@ -1,0 +1,171 @@
+# Spec: weekly CRM cleanup list
+
+## The problem
+
+Records in Salesforce stay with a person after their login is turned off. Open deals keep a close date that has
+passed. The same company gets a second account. Someone in RevOps cleans this up now and then, by hand, and nobody can
+say what is new since last week.
+
+You run this tool on Salesforce and get a cleanup list: what is wrong this week, who has to fix it, and which fixes need
+a yes.
+
+## Scope
+
+In, three jobs:
+
+1. **People who left.** Open deals and accounts still owned by someone whose login is off. The tool suggests a new owner
+   and says why. It writes the change only on rows a person marked `yes`, and it can undo it.
+2. **Stale deals.** Open deals with a close date before today, by rep, with one question each. Never writes.
+3. **Duplicate accounts.** Likely and possible ones, both records side by side. Never merges.
+
+Each item says new, still open (and since when) or fixed since the last run.
+
+Out: HubSpot, merging, changing close dates, moving contacts, leads or tasks, a scheduler, Slack, unused fields.
+
+## Prior art
+
+- Salesforce reports can list records by inactive owner and by past close date. They can't suggest an owner, say what is
+  new since last week, or write approved changes back with a record. The README says when a report is enough.
+- Salesforce has duplicate rules and a merge screen. This tool only points at pairs.
+- `funnel-leak-report` (github.com/derrtaderr/funnel-leak-report, `fix_deals.py`, at commit 1b5f6c7) has a Salesforce client, a plan that a
+  person approves, and a write record that went through five reviews. `salesforce.py`, `undo_record.py`,
+  `fake_salesforce.py` and their tests started as copies of it. Nothing is imported from it. Two copies are cheaper than
+  a shared package. A third copy is the point to extract one.
+
+Mistakes that were found there and that the tests here guard against:
+
+| Mistake | Rule here |
+|---|---|
+| A slow or lost answer led to a second write | A write is never sent again until Salesforce was looked at and 10 minutes have passed |
+| A 5xx was recorded as "not written" | Only a refusal that can be read and is not a 5xx or 408 counts as not written |
+| Undo removed something a person had added by hand | A write that was only found by looking is left to a person |
+| Undo closed its record while the target was hidden from it | A record that can't be read stays open in the undo record |
+
+## What Salesforce does
+
+Measured on a developer org on 2026-12-24, REST, API 68.0:
+
+- Changing an account's owner moves only the account. Its contacts, open and won deals and open tasks stay with the old
+  owner. The Salesforce screen may behave differently. That was not tested.
+- Changing a deal's owner moves only the deal. Its task stays.
+- An owner can be set to a system user that isn't a person, and Salesforce accepts it. So the tool has to refuse it.
+
+**Assumed, not measured.** The stand-in is built on these, and they need a check on a live org:
+
+| Assumption | Where it matters |
+|---|---|
+| Giving a record to an inactive user is refused with `INACTIVE_OWNER_OR_USER`, HTTP 400, unless the org allows it | `undo` |
+| With the org setting and the "Update Records with Inactive Owners" permission on, the same write is accepted | `undo` |
+| Taking a record away from an inactive owner needs no special permission | `apply` |
+| `PATCH` on an account or deal answers 204 with an empty body | `apply`, `undo` |
+| `/queryAll` returns deleted and merged records with `IsDeleted = true`, while they are in the recycle bin | what is called fixed |
+| A `query` answer always has `totalSize` and `done`, and the rows add up to `totalSize` | every read |
+| `LastActivityDate` is blank when nothing was ever logged | stale deals |
+
+## Decisions
+
+**1. Who left.** A user with `IsActive = false` and `UserType = 'Standard'` who owns an open deal or an account. Inactive
+system, partner and customer logins are not people who left. A login that is only frozen still counts as active.
+
+**2. Suggested owner of a deal.** The account's owner, if that is an active Standard user. If not, the first active Standard
+user up the manager chain of the person who left. If there is none, blank.
+
+**3. Suggested owner of an account.** If its open deals have exactly one active Standard user among their owners, that
+person. Open deals owned by people who left don't count either way. If not, the manager chain, then blank.
+
+There is never a default owner. Blank means a person decides. Every suggestion comes with its reason.
+
+**4. Stale deals.** Close date before today. A close date of today isn't stale. Activity in the last 30 days: "What is
+the new close date?" Older: "Is this still alive?" None ever: it says so and asks the same. A stale deal whose owner
+left shows under job 1 with a note, and isn't counted again under job 2.
+
+"Today" is the date on the machine that runs the tool. `--today` sets it, for repeatable runs.
+
+**5. Duplicates.** Each account is compared with the accounts older than it. That way a company with four accounts gives three items,
+not six pairs.
+
+- *Likely*: the same website domain.
+- *Possible*: the same name after case, punctuation and legal endings (Inc, LLC, GmbH and so on), unless both have a
+  website and the domains differ. A subdomain of the other's domain doesn't count as different.
+- *Not compared*: two accounts where one is above the other in the parent chain. Two accounts under one top parent are
+  compared only by name.
+- A domain that many companies share (linkedin.com, sites.google.com and others in `SHARED_SITES`) counts as no website.
+
+**6. New, still open, fixed.** The last run is kept in `last_run.json`. An item that is gone from the list is called
+fixed only when its record was read and no longer has the problem, or Salesforce says it was deleted. If the
+record can't be read, the item goes under "can't tell" and is kept for 30 days. If any read fails or comes up short, the run stops, and no file is
+changed.
+
+A problem is tracked even when it shows in another place. If the owner of a stale deal leaves, the deal moves to job 1,
+and its past close date isn't called fixed.
+
+**7. The plan.** `owner_plan.csv` has one row per record under job 1. The `new_owner` cell holds a name and a user id. To
+choose someone else, replace the cell with a name, an email, a username or a user id. Only the word `yes` in `approve` counts.
+
+**8. Apply.** Without `--write`, it checks every approved row against Salesforce and shows what it would do. `--write` works only
+if a dry run has shown exactly these approved rows. If the rows changed since, it asks for a new dry run.
+
+Right before each write the record is read again. A row is skipped when the record has another owner, was
+closed, was renamed, was deleted or can't be seen, or when its old owner can log in again. A new owner who isn't an active Standard
+user is refused. The write sends `OwnerId` and nothing else.
+
+After the write the record is read back. "Moved and checked" means the new owner shows, and the deal's stage, amount and
+close date are what they were. For an account, its open deals still have the owners they had.
+
+**9. The undo record.** One line is forced to disk before each write and one after it. It holds ids only. The states are
+`writing`, `done`, `not written`, `undoing` and `undone`. Lost answers, unfinished runs, other people's runs, damaged files and
+two runs at once are handled as in `funnel-leak-report`.
+
+If a write got no clear answer and the change isn't there, the run stops and says `UNKNOWN`. Nothing is written until
+the change is found or 10 minutes have passed. Salesforce ends any transaction by then.
+
+**10. Undo.** Undo is a write too, so it has a dry run, needs `--write`, and records an intent first. It covers the changes of the
+last plan. `--all` covers every plan in the file, and `--only` picks records by id. A weekly file fills up over time, and
+undoing months of changes by default would be a trap.
+
+It gives a record back only if Salesforce confirmed our write, the record still has the owner we gave it, and the deal
+is still open. Salesforce may refuse, because the old owner's login is off. The plan says so before anyone approves. A refused undo says "not undone", the record stays with its new owner, and
+the old owner stays in the undo record.
+
+**11. Errors.** One plain line. No people's or company names, no token and no org address, because people paste errors into tickets. A
+row is named by its line in the plan and its record id. Text from a validation rule is shown as the org wrote it.
+
+**12. Safety of the text.** CSV cells that a spreadsheet would run as a formula get a leading apostrophe. Control
+characters are removed. Links and HTML in CRM text don't work in `list.md`. Text and ids in queries are escaped or checked.
+The token goes only to `SF_INSTANCE_URL`, only over https, and redirects are refused.
+
+## Differences from the design
+
+- **"Fixed" needs proof.** The design says a failed read must never report an item as fixed. A record that became
+  hidden from this user looks the same as a fixed one, so there is a fourth answer, "can't tell".
+- **Accounts under one parent.** The design skips parent and child. Two subsidiaries on one domain are just as
+  deliberate, so they are skipped too unless they have the same name.
+- **`--write` insists on the dry run.** The design says "only after a dry run is shown". This enforces it.
+- **Undo covers the last plan** unless told otherwise. The design doesn't say.
+- **A person who left and owns only contacts, leads or tasks isn't listed.** That is the design's rule. It means they
+  drop off the list once their deals and accounts are moved. `apply` and the README say so.
+
+## Known limits
+
+- You see only what your Salesforce user can see.
+- Someone can change a record in the moment between the check and the write. The read-back shows the result, but
+  their change would be overwritten.
+- If someone moves a record away and back to the same new owner by hand, undo can't tell and gives it back to the old owner.
+- A write that finishes more than 10 minutes after its answer was lost could still land after the tool has moved on.
+
+## Checks
+
+No network and no account needed.
+
+| Area | Command |
+|---|---|
+| Stand-in Salesforce | `python3 -m unittest test_fake_salesforce` |
+| Connection, errors, reads | `python3 -m unittest test_salesforce` |
+| Files | `python3 -m unittest test_files` |
+| The three jobs | `python3 -m unittest test_list` |
+| New, still open, fixed | `python3 -m unittest test_weekly` |
+| Apply | `python3 -m unittest test_apply` |
+| Lost answers and crashes | `python3 -m unittest test_unknown` |
+| Undo | `python3 -m unittest test_undo` |
+| Demo, answer key, README | `python3 -m unittest test_demo` |
+| Everything | `python3 -m unittest` |
