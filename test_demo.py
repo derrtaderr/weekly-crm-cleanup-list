@@ -118,6 +118,14 @@ class DemoTests(unittest.TestCase):
             self.assertIn(words, text)
 
 
+    def test_the_metrics_commands_count_what_the_demo_did(self):
+        with open(os.path.join(HERE, ".vibecodepm/metrics.md"), encoding="utf-8") as f:
+            patterns = re.findall("grep -c '(.+)'", f.read())
+        with open(os.path.join(self.dir, "demo-out/undo.jsonl"), encoding="utf-8") as f:
+            lines = f.readlines()
+        self.assertEqual({p: sum(p in line for line in lines) for p in patterns},
+                         {'"verified": true': 3, '"state": "done"': 3, '"state": "undone"': 3, '"found": true': 0})
+
     # The README's examples come from the demo, so they are checked against it.
 
     def readme(self):
@@ -169,15 +177,12 @@ class PaperTests(unittest.TestCase):
         named = set(re.findall(r"unittest (test_\w+)", self.text("docs/SPEC.md")))
         self.assertEqual(named, {f[:-3] for f in os.listdir(HERE) if f.startswith("test_") and f.endswith(".py")})
 
-    def test_the_metrics_name_real_tests_and_count_real_lines(self):
+    def test_the_metrics_name_real_tests(self):
         text = self.text(".vibecodepm/metrics.md")
         named = re.findall(r"`(test_\w+\.\w+)`", text)
         self.assertTrue(named)
         suite = unittest.defaultTestLoader.loadTestsFromNames(named)
         self.assertGreaterEqual(suite.countTestCases(), len(named))
-        code = self.text("undo_record.py") + self.text("cleanup.py")
-        for key, value in re.findall(r"""grep -c '"(\w+)": (.+?)'""", text):
-            self.assertIn(f'{key}={value.replace("true", "True")}' if value == "true" else value, code + 'found=True')
 
     def test_the_flow_quotes_what_the_tool_says(self):
         code = "".join(self.text(f) for f in ("cleanup.py", "report.py", "undo_record.py", "weekly.py"))
