@@ -227,5 +227,31 @@ class LastRunFileTests(WeeklyCase):
                 self.assertIn("Move it away to start over", self.refused())
 
 
+class NotReallyFixedTests(WeeklyCase):
+    """Off the list is not the same as fixed. The record has to be with a person who works here."""
+
+    def moved_to(self, **user):
+        acct = self.account("Harbor", self.ana)
+        self.week(LAST_WEEK)
+        self.org.get("Account", acct)["OwnerId"] = self.user("Robot", **user)
+        self.week()
+        os.unlink(self.file)
+        self.org.tables["Account"].clear()
+        return self.fixed(), [(u.name, u.why) for u in self.change.unsure]
+
+    def test_a_record_that_went_to_a_login_that_is_not_a_person(self):
+        for on in (True, False):
+            with self.subTest(on=on):
+                self.assertEqual(self.moved_to(UserType="AutomatedProcess", IsActive=on),
+                                 ({}, [("Harbor", "now with Robot, which isn't the login of a person who works here")]))
+
+    def test_two_accounts_that_were_linked(self):
+        old, new = (self.account(n, self.bo, Website="ridge.example", CreatedDate=f"202{i}-01-01T00:00:00.000+0000") for i, n in enumerate(("Old", "New")))
+        self.week(LAST_WEEK)
+        self.org.get("Account", new)["ParentId"] = old
+        self.week()
+        self.assertEqual(self.fixed(), {"New": "now linked as parent and child"})
+
+
 if __name__ == "__main__":
     unittest.main()

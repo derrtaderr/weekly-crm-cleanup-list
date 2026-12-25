@@ -4,11 +4,11 @@ import os
 from dataclasses import dataclass, field
 
 import files
-from jobs import by_id, day
+from jobs import by_id, day, works
 from salesforce import Problem, kind_of
 
 TOOL = "weekly-crm-cleanup-list"
-
+UNSEEN = "deleted for good, or you can't see it or its owner"
 
 KEEP = 30  # days to remember an item nobody can see any more
 
@@ -22,9 +22,10 @@ class Fixed:
 
 @dataclass
 class Unsure:
-    """No longer on the list, but its record can't be read, so there is no telling whether it was fixed."""
+    """No longer on the list, but nobody saw it fixed."""
     key: str
     name: str
+    why: str
     item: dict
 
 
@@ -96,11 +97,11 @@ def compare(crm, last):
             gone[key] = item
     look = Look(crm, gone)
     for key, item in gone.items():
-        why = look.why(key, item)
-        if why:
+        fixed, why = look.at(key, item)
+        if fixed:
             change.fixed.append(Fixed(key, item["name"], why))
         elif (crm.today - day(item["seen"])).days <= KEEP:
-            change.unsure.append(Unsure(key, item["name"], item))
+            change.unsure.append(Unsure(key, item["name"], why, item))
     return change
 
 
@@ -115,19 +116,28 @@ class Look:
         self.deleted = {r["Id"] for kind, missing in (("Opportunity", deals - set(crm.deals) - set(self.closed)), ("Account", accounts - set(crm.accounts)))
                         for r in crm.sf.find(kind, ["Name"], "Id", missing, also="IsDeleted = true", deleted=True)}
 
-    def why(self, key, item):
-        """Why an item is off the list, or None if its records can't be read."""
+    def at(self, key, item):
+        """Whether an item was seen to be fixed, and what became of it."""
         job, rid = key.split(":")
         if job == "twin":
-            if {rid, item["other"]} & self.deleted:
-                return "one of the two was merged or deleted"
-            return "no longer looks like the same company" if {rid, item["other"]} <= set(self.crm.accounts) else None
+            return self._twin(rid, item["other"])
         if rid in self.closed:
-            return f"closed as {'won' if self.closed[rid]['IsWon'] else 'lost'}"
+            return True, f"closed as {'won' if self.closed[rid]['IsWon'] else 'lost'}"
         if rid in self.deleted:
-            return "deleted"
+            return True, "deleted"
         row = self.crm.deals.get(rid) or self.crm.accounts.get(rid)
         if row and job == "stale":
-            return f"close date is now {row['CloseDate']}"
+            return True, f"close date is now {row['CloseDate']}"
         owner = row and self.crm.users.get(row["OwnerId"])
-        return f"now with {owner['Name']}" if owner else None
+        if not owner:
+            return False, UNSEEN
+        return (True, f"now with {owner['Name']}") if works(owner) else (
+            False, f"now with {owner['Name']}, which isn't the login of a person who works here")
+
+    def _twin(self, *pair):
+        if self.deleted & set(pair):
+            return True, "one of the two was merged or deleted"
+        a, b = map(self.crm.accounts.get, pair)
+        if not (a and b):
+            return False, UNSEEN
+        return True, "now linked as parent and child" if self.crm.linked(a, b) else "no longer looks like the same company"
