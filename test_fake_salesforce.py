@@ -163,19 +163,22 @@ class OwnerChangeTests(FakeCase):
         self.assertEqual(self.sf.writes, [("Account", self.acct, {"OwnerId": self.new})])
 
     def test_an_inactive_user_is_refused_as_an_owner(self):
-        # Assumed from admin guides, not measured on a live org yet.
         self.org.get("User", self.new)["IsActive"] = False
-        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (400, "INACTIVE_OWNER_OR_USER"))
+        for kind, rid in (("Account", self.acct), ("Opportunity", self.open)):
+            status, text = self.call("PATCH", f"/services/data/v68.0/sobjects/{kind}/{rid}", {"OwnerId": self.new})
+            self.assertEqual((status, json.loads(text)[0]["errorCode"], json.loads(text)[0]["message"]), (
+                400, "INACTIVE_OWNER_OR_USER", f"operation performed with inactive user [{self.new}] as owner of {kind.lower()}"))
         self.assertEqual(self.moved(), set())
 
     def test_an_org_can_allow_inactive_owners(self):
+        # Assumed from admin guides, not measured on a live org yet.
         self.org.get("User", self.new)["IsActive"] = False
         self.org.allow_inactive_owners = True
         self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (204, ""))
 
-    def test_a_record_can_be_taken_from_an_inactive_owner(self):
-        # Assumed, not measured.
+    def test_a_record_of_an_inactive_owner_can_be_changed_and_taken_away(self):
         self.org.get("User", self.old)["IsActive"] = False
+        self.assertEqual(self.patch("Account", self.acct, {"Website": "acme.example"}), (204, ""))
         self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (204, ""))
 
 

@@ -14,7 +14,7 @@ a yes.
 In, three jobs:
 
 1. **People who left.** Open deals and accounts still owned by someone whose login is off. The tool suggests a new owner
-   and says why. It writes the change only on rows a person marked `yes`, and it can undo it.
+   and says why. It writes the change only on rows a person marked `yes`, and it keeps the old owner on file.
 2. **Stale deals.** Open deals with a close date before today, by rep, with one question each. Never writes.
 3. **Duplicate accounts.** Likely and possible ones, both records side by side. Never merges.
 
@@ -49,14 +49,16 @@ Measured on a developer org on 2026-12-24, REST, API 68.0:
   owner. The Salesforce screen may behave differently. That was not tested.
 - Changing a deal's owner moves only the deal. Its task stays.
 - An owner can be set to a system user that isn't a person, and Salesforce accepts it. So the tool has to refuse it.
+- Giving a record to a user whose login is off is refused: HTTP 400, `INACTIVE_OWNER_OR_USER`, "operation performed with
+  inactive user [their id] as owner of opportunity" (or "account"). The owner stays as it was. **So undoing an owner
+  change normally fails**, and the plan and the dry run say so per person before anyone approves.
+- Taking a record from a user whose login is off works, and so does changing another field while the owner is off.
 
 **Assumed, not measured.** The stand-in is built on these, and they need a check on a live org:
 
 | Assumption | Where it matters |
 |---|---|
-| Giving a record to an inactive user is refused with `INACTIVE_OWNER_OR_USER`, HTTP 400, unless the org allows it | `undo` |
-| With the org setting and the "Update Records with Inactive Owners" permission on, the same write is accepted | `undo` |
-| Taking a record away from an inactive owner needs no special permission | `apply` |
+| With the org setting and the "Update Records with Inactive Owners" permission on, a record can be given back to a user whose login is off | `undo` |
 | `PATCH` on an account or deal answers 204 with an empty body | `apply`, `undo` |
 | `/queryAll` returns deleted and merged records with `IsDeleted = true`, while they are in the recycle bin | what is called fixed |
 | A `query` answer always has `totalSize` and `done`, and the rows add up to `totalSize` | every read |
@@ -124,10 +126,11 @@ last plan. `--all` covers every plan in the file, and `--only` picks records by 
 undoing months of changes by default would be a trap.
 
 It gives a record back only if Salesforce confirmed our write, the record still has the owner we gave it, and the deal
-is still open. Salesforce may refuse, because the old owner's login is off. The plan says so before anyone approves. A refused undo says "not undone", the record stays with its new owner, and
-the old owner stays in the undo record.
+is still open. **Salesforce normally refuses**, because the old owner's login is off. The plan and the dry run say so, per
+person who left, before anyone approves. A refused undo says "not undone" and the record stays with its new owner. The
+old owner stays in the undo record, so it can be tried again once the login is on or the org allows it.
 
-**11. Errors.** One plain line. No people's or company names, no token and no org address, because people paste errors into tickets. A
+**11. Errors.** One plain line. No people's or company names, no user ids, no token and no org address, because people paste errors into tickets. A
 row is named by its line in the plan and its record id. Text from a validation rule is shown as the org wrote it.
 
 **12. Safety of the text.** CSV cells that a spreadsheet would run as a formula get a leading apostrophe. Control
