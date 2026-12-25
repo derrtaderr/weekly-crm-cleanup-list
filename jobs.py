@@ -5,6 +5,8 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 
+from salesforce import NoAccess
+
 DEAL = ["Name", "AccountId", "OwnerId", "StageName", "Amount", "CloseDate", "LastActivityDate", "CreatedDate"]
 ACCOUNT = ["Name", "Website", "ParentId", "OwnerId", "LastActivityDate", "CreatedDate"]
 KIND = {"Opportunity": "deal", "Account": "account"}  # what people call them
@@ -97,12 +99,30 @@ def left(user):
 
 def works(user):
     """Whether this is a person who can be given a record. Salesforce itself would accept a system user."""
-    return bool(user) and user["IsActive"] and user["UserType"] == "Standard"
+    return bool(user) and why_not(user) is None
 
 
 def why_not(user):
-    """What keeps a user from being given a record."""
-    return "a system, partner or customer login" if user["UserType"] != "Standard" else "someone whose login is off"
+    """What keeps a user from being given a record, or None."""
+    if user["UserType"] != "Standard":
+        return "a system, partner or customer login"
+    if not user["IsActive"]:
+        return "someone whose login is off"
+    return "someone whose login is frozen" if user.get("Frozen") else None
+
+
+def frozen(sf, ids):
+    """Which of these users have a frozen login, or None if there is no telling.
+
+    Someone whose login is frozen still counts as active. Some users have no row at all, so one that is missing says nothing.
+    """
+    try:
+        rows = sf.find("UserLogin", ["UserId", "IsFrozen"], "UserId", ids)
+    except NoAccess as e:
+        if e.unsure:
+            raise
+        rows = []
+    return {r["UserId"] for r in rows if r["IsFrozen"]} if rows or not ids else None
 
 
 class Crm:
@@ -113,6 +133,7 @@ class Crm:
         self.deals = by_id(sf.query(f"SELECT Id, {', '.join(DEAL)} FROM Opportunity WHERE IsClosed = false"))
         self.accounts = by_id(sf.query(f"SELECT Id, {', '.join(ACCOUNT)} FROM Account"))
         owners = {r["OwnerId"] for rows in (self.deals, self.accounts) for r in rows.values()} - {None}
+        self.frozen_known = True
         self.users = self._people(owners)
         self.deals_at = {}
         for d in self.deals.values():
@@ -125,6 +146,11 @@ class Crm:
             asked |= ids
             found = by_id(self.sf.find("User", USER, "Id", ids))
             users.update(found)
+            could = {i for i, u in found.items() if works(u)}
+            stopped = frozen(self.sf, could)
+            self.frozen_known = self.frozen_known and stopped is not None
+            for i in stopped or ():
+                users[i]["Frozen"] = True
             ids = {u["ManagerId"] for u in found.values() if not works(u)} - {None} - asked
         return users
 
@@ -143,7 +169,7 @@ class Crm:
         if works(owner):
             return owner, "Owns the account."
         boss, why = self._manager(person)
-        return boss, why or "No active account owner and no active manager. A person has to choose."
+        return boss, why or "No account owner or manager who can take it. A person has to choose."
 
     def _suggest_for_account(self, account, person):
         owners = by_id(self.users[d["OwnerId"]] for d in self.deals_at.get(account["Id"], ())
@@ -154,8 +180,8 @@ class Crm:
         if len(owners) > 1:
             split = f"Its open deals belong to {len(owners)} active people"
             return boss, f"{split}, so this is the {why[0].lower()}{why[1:]}" if boss else (
-                f"{split} and there is no active manager. A person has to choose.")
-        return boss, why or "Nobody active with open deals there and no active manager. A person has to choose."
+                f"{split} and no manager can take it. A person has to choose.")
+        return boss, why or "Nobody with open deals there and no manager who can take it. A person has to choose."
 
     def _manager(self, person):
         """The first active person above someone, and how to say it."""

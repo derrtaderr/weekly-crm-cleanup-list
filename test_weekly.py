@@ -243,7 +243,15 @@ class NotReallyFixedTests(WeeklyCase):
         for on in (True, False):
             with self.subTest(on=on):
                 self.assertEqual(self.moved_to(UserType="AutomatedProcess", IsActive=on),
-                                 ({}, [("Harbor", "now with Robot, which isn't the login of a person who works here")]))
+                                 ({}, [("Harbor", "now with Robot, a system, partner or customer login")]))
+
+    def test_a_record_that_went_to_someone_whose_login_is_frozen(self):
+        acct, cy = self.account("Harbor", self.ana), self.user("Cy")
+        self.week(LAST_WEEK)
+        self.org.get("Account", acct)["OwnerId"] = cy
+        self.org.freeze(cy)
+        self.week()
+        self.assertEqual((self.fixed(), self.change.unsure[0].why), ({}, "now with Cy, someone whose login is frozen"))
 
     def test_two_accounts_that_were_linked(self):
         old, new = (self.account(n, self.bo, Website="ridge.example", CreatedDate=f"202{i}-01-01T00:00:00.000+0000") for i, n in enumerate(("Old", "New")))

@@ -61,6 +61,8 @@ def cmd_list(args):
     weekly.save(out["last_run.json"], me["org"], args.today, change, wrote)
     print(f"Read {out['list.md']}")
     if crm.handovers():
+        if not crm.frozen_known:
+            print(report.FROZEN)
         plan = out["owner_plan.csv"]
         print(f"To give records a new owner, type yes next to them in {plan}. Then run:\npython3 cleanup.py apply {shlex.quote(plan)}")
     return 0

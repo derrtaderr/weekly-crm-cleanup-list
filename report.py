@@ -13,6 +13,9 @@ TITLE = "# CRM cleanup list"
 OFF = "'s login is off, and Salesforce refuses to give a record back to a login that is off."
 
 
+FROZEN = "Frozen logins couldn't be checked, so a suggested owner may be someone who is about to leave."
+
+
 def person(user):
     """A user as a cell a person can read and apply can look up."""
     return f"{user['Name']} ({user['Id']})" if user else ""
@@ -114,6 +117,8 @@ def people(crm, stays, tag):
                "is no telling whether that person left.")
     if handovers:
         yield "To move any of these, type yes next to them in owner_plan.csv. Then run apply."
+        if not crm.frozen_known:
+            yield FROZEN
     for _, records in groupby(handovers, key=lambda h: h.person["Id"]):
         records = list(records)
         who = records[0].person
