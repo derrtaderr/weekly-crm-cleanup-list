@@ -53,6 +53,7 @@ class Org:
         self.id = self.new_id("Organization")
         self.name = "Demo Org"
         self.user_id = self.add("User", Name="Ops Admin")
+        self.allow_inactive_owners = False  # the org setting plus the "Update Records with Inactive Owners" permission
         self.hidden = set()  # (user, record) pairs from hide()
 
     def new_id(self, kind):
@@ -289,8 +290,12 @@ class FakeSalesforce:
         for field in values:
             if field not in FIELDS[kind]:
                 raise ApiError(400, "INVALID_FIELD", f"No such column '{field}' on sobject of type {kind}")
-        if "OwnerId" in values and not self.org.get("User", values["OwnerId"]):
-            raise ApiError(400, "INVALID_CROSS_REFERENCE_KEY", "invalid cross reference id", ["OwnerId"])
+        if "OwnerId" in values:
+            owner = self.org.get("User", values["OwnerId"])
+            if not owner:
+                raise ApiError(400, "INVALID_CROSS_REFERENCE_KEY", "invalid cross reference id", ["OwnerId"])
+            if not owner["IsActive"] and not self.org.allow_inactive_owners:
+                raise ApiError(400, "INACTIVE_OWNER_OR_USER", f"operation performed with inactive user [{owner['Id']}] as owner of {kind.lower()}")
         row.update(values)
 
     def page(self, key, start):
