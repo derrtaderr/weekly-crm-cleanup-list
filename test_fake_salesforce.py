@@ -161,6 +161,22 @@ class OwnerChangeTests(FakeCase):
         self.soql("SELECT Id FROM Contact")
         self.assertEqual(self.sf.writes, [("Account", self.acct, {"OwnerId": self.new})])
 
+    def test_an_inactive_user_is_refused_as_an_owner(self):
+        # Assumed from admin guides, not measured on a live org yet.
+        self.org.get("User", self.new)["IsActive"] = False
+        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (400, "INACTIVE_OWNER_OR_USER"))
+        self.assertEqual(self.moved(), set())
+
+    def test_an_org_can_allow_inactive_owners(self):
+        self.org.get("User", self.new)["IsActive"] = False
+        self.org.allow_inactive_owners = True
+        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (204, ""))
+
+    def test_a_record_can_be_taken_from_an_inactive_owner(self):
+        # Assumed, not measured.
+        self.org.get("User", self.old)["IsActive"] = False
+        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (204, ""))
+
 
 if __name__ == "__main__":
     unittest.main()
