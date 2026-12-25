@@ -160,7 +160,7 @@ def cmd_apply(args):
             if log.settle(sf, me["user"]):
                 print("Nothing was written.")
                 return 1
-            return write_rows(sf, log, me["user"], approved)
+            return write_rows(sf, log, me["user"], approved) or int(log.damaged > 0)
         finally:
             log.close()
     code = dry_run(sf, approved)

@@ -17,7 +17,12 @@ from collections import Counter
 
 import files
 import jobs
-from salesforce import kind_of
+from salesforce import Problem, full_id, kind_of
+
+try:
+    import fcntl  # keeps two runs from writing at once
+except ImportError:  # Windows
+    fcntl = None
 
 WAIT = 600  # seconds a write with no clear answer may still take. Salesforce ends any transaction by 10 minutes.
 HIDDEN = "It was deleted, or you can't see it, so there is no telling."
@@ -25,15 +30,54 @@ HIDDEN = "It was deleted, or you can't see it, so there is no telling."
 
 class UndoLog:
     def __init__(self, path, org):
-        self.path, self.org, self.entries = path, org, {}
+        self.path, self.org, self.entries, self.damaged = path, org, {}, 0
         new = not os.path.exists(path)
-        self.f = os.fdopen(os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600), "a+", encoding="utf-8")
+        self.f = os.fdopen(os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600), "a+", encoding="utf-8", errors="replace")
+        try:
+            self._lock()
+            self._read()
+            if new:
+                sync_folder(path)
+        except BaseException:
+            self.close()
+            raise
+
+    def _lock(self):
+        if fcntl:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Problem(f"Another run is already using {self.path}. Wait for it to finish.") from None
+
+    def _read(self):
         self.f.seek(0)
+        line, cut, junk = "\n", [], 0
         for line in self.f:
-            e = json.loads(line)
-            self.entries.setdefault(e["id"], {}).update(e)
-        if new:
-            sync_folder(path)
+            text = line.strip("\ufeff\r\n")  # a text editor may have added these
+            try:
+                e = json.loads(text)
+                self.entries.setdefault(e["id"], {}).update(e)
+            except (ValueError, KeyError, TypeError):
+                start = '{"id": "'
+                if text.startswith(start) or text and start.startswith(text):
+                    cut.append(text[len(start):].split('"')[0])
+                else:
+                    junk += bool(text)
+        if junk and not self.entries:
+            raise Problem(f"{self.path} isn't an undo record made by this tool.")
+        if not line.endswith("\n"):
+            self.f.write("\n")
+        if any(e.get("org", self.org) != self.org for e in self.entries.values()):
+            raise Problem(f"{self.path} belongs to another Salesforce org. Use --undo-file with a new name.")
+        # A crash can cut a line short. If the write it belongs to is still known, the rest is worked out by looking.
+        lost = {c for c in cut if not c or not any(str(i).startswith(c) for i in self.entries)}
+        bad = [i for i, e in self.entries.items() if not sound(e)]
+        for i in bad:
+            del self.entries[i]
+        self.damaged = junk + len(lost) + len(bad)
+        if self.damaged:
+            print(f"{self.damaged} {'record' if self.damaged == 1 else 'records'} in {self.path} can't be read, so a write may be missing from it. "
+                  "Check the records you approved by hand.")
 
     def write(self, eid, **fields):
         fields = {"id": eid, **fields, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
@@ -90,6 +134,16 @@ class UndoLog:
     def close(self):
         with contextlib.suppress(OSError):  # each line was already saved, or its failure was already said
             self.f.close()
+
+
+def sound(e):
+    """Whether everything the tool needs from an undo record is there and makes sense."""
+    try:
+        return (e["state"] in ("writing", "done", "not written") and kind_of(e["record"]) in jobs.KIND and bool(e["plan"])
+                and all(full_id(e[k], kind) for k, kind in (("org", "Organization"), ("user", "User"), ("old", "User"), ("new", "User")))
+                and dt.datetime.fromisoformat(e["at"]).tzinfo is not None)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def owner_of(sf, record):
