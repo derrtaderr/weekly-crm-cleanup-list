@@ -65,6 +65,8 @@ def read_csv(path, needs, hint):
                 raise WrongFile(f"{path} has no {missing[0]} column. {hint}")
             return [(reader.line_num, row) for row in reader
                     if any((v if isinstance(v, str) else "".join(v or ())).strip() for v in row.values())]
+        except csv.Error as e:
+            raise Problem(f"{path} line {reader.line_num + 1} can't be read: {e}.") from None
         except UnicodeDecodeError:
             raise other_format(path) from None
 

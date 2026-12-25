@@ -130,8 +130,8 @@ class Crm:
 
     def __init__(self, sf, today):
         self.sf, self.today = sf, today
-        self.deals = by_id(sf.query(f"SELECT Id, {', '.join(DEAL)} FROM Opportunity WHERE IsClosed = false"))
-        self.accounts = by_id(sf.query(f"SELECT Id, {', '.join(ACCOUNT)} FROM Account"))
+        self.deals = by_id(sf.select("Opportunity", DEAL, "IsClosed = false"))
+        self.accounts = by_id(sf.select("Account", ACCOUNT))
         owners = {r["OwnerId"] for rows in (self.deals, self.accounts) for r in rows.values()} - {None}
         self.frozen_known = True
         self.users = self._people(owners)

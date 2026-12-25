@@ -153,11 +153,15 @@ class Salesforce:
         values, rows = sorted(set(values)), {}
         for i in range(0, len(values), 100):
             where = f"{field} IN ({', '.join(map(quote, values[i:i + 100]))})" + (f" AND {also}" if also else "")
-            for r in self.query(f"SELECT Id, {', '.join(fields)} FROM {kind} WHERE {where}", deleted):
-                if "Id" not in r:
-                    raise not_an_answer()
-                rows[r["Id"]] = r
+            rows.update((r["Id"], r) for r in self.select(kind, fields, where, deleted))
         return list(rows.values())
+
+    def select(self, kind, fields, where=None, deleted=False):
+        """Rows of one kind of record, each with an id and every field that was asked for."""
+        rows = self.query(f"SELECT Id, {', '.join(fields)} FROM {kind}" + (f" WHERE {where}" if where else ""), deleted)
+        if not all(r.get("Id") and set(fields) <= set(r) for r in rows):
+            raise not_an_answer()
+        return rows
 
 
 def refusal(status, body):
