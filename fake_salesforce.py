@@ -26,6 +26,7 @@ PREFIX = {"Account": "001", "Contact": "003", "User": "005", "Opportunity": "006
 OWNED = {"OwnerId": None, "CreatedDate": None, "IsDeleted": False}
 FIELDS = {
     "User": {"Name": None, "Username": None, "Email": None, "IsActive": True, "UserType": "Standard", "ManagerId": None},
+    "UserLogin": {"UserId": None, "IsFrozen": False},
     "Account": {"Name": None, "Website": None, "ParentId": None, "LastActivityDate": None, **OWNED},
     "Opportunity": {"Name": None, "AccountId": None, "StageName": "Discovery", "IsClosed": False, "IsWon": False, "Amount": None,
                     "CloseDate": None, "LastActivityDate": None, **OWNED},
@@ -60,6 +61,7 @@ class Org:
         self.name = "Demo Org"
         self.user_id = self.add("User", Name="Ops Admin")
         self.allow_inactive_owners = False  # the org setting plus the "Update Records with Inactive Owners" permission
+        self.no_access = set()  # kinds of record this user may not read at all
         self.hidden = set()  # (user, record) pairs from hide()
 
     def new_id(self, kind):
@@ -77,7 +79,14 @@ class Org:
             row["CreatedDate"] = row["CreatedDate"] or now()
             row["OwnerId"] = row["OwnerId"] or self.user_id
         self.tables[kind][rid] = row
+        if kind == "User":
+            login = "0Yw" + rid[3:]
+            self.tables["UserLogin"][login] = {"Id": login, "UserId": rid, "IsFrozen": False}
         return rid
+
+    def freeze(self, user):
+        """Stop someone from logging in without turning the login off. The user still counts as active."""
+        self.get("UserLogin", "0Yw" + user[3:])["IsFrozen"] = True
 
     def get(self, kind, rid):
         return self.tables[kind].get(rid)
@@ -142,7 +151,7 @@ class Query:
             self.fields.append(self.next()[1])
         self.word("FROM")
         self.kind = self.next()[1]
-        if self.kind not in FIELDS:
+        if self.kind not in FIELDS or self.kind in org.no_access:
             raise ApiError(400, "INVALID_TYPE", f"sObject type '{self.kind}' is not supported.")
         for f in self.fields:
             self.check(f)
