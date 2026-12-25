@@ -50,7 +50,7 @@ The whole list is in `demo-out/list.md`. To try the commands by hand, run `pytho
 
 ## Run it on your Salesforce
 
-**This tool has not been run on a real Salesforce yet.** How Salesforce reacts to an owner change was measured on a developer org. The rest was tested on the stand-in. Start with a sandbox.
+**This has been run on a Salesforce developer org with made-up records. It has not been run on a company's Salesforce yet.** There, two weeks of `list`, `apply` and `undo` worked as built. Slow and lost answers, and frozen logins from start to end, were tested only on the stand-in. Start with a sandbox.
 
 ### Set the address and a token
 
@@ -64,7 +64,8 @@ export SF_ACCESS_TOKEN=...
 Your Salesforce user needs:
 
 - API access
-- to see users, accounts, deals, contacts, leads and tasks. What you can't see isn't on the list
+- to see users, accounts, deals, contacts, leads and tasks. A record you can't see isn't on the list. If you can see a record but not its owner, the list says how many of those it couldn't check
+- to see which logins are frozen. An admin can. Without that the tool still works, and says it couldn't check
 - for `apply` and `undo` only: edit access to accounts and deals, and the right to give them to someone else
 
 ### Get the list
@@ -84,6 +85,8 @@ This writes four files to `cleanup/` and nothing to Salesforce:
 
 Use the same folder every week. The list compares itself with the run before, so if you run it twice in a row, the second list shows nothing as new. The files hold names from your CRM, so keep the folder private.
 
+If you changed anything in last week's `owner_plan.csv` or `left_behind.csv`, that file is kept under a new name, like `owner_plan_old_1.csv`.
+
 `--out FOLDER` puts the files somewhere else. `--today YYYY-MM-DD` uses another date as today.
 
 ### Approve new owners
@@ -99,11 +102,19 @@ python3 cleanup.py apply cleanup/owner_plan.csv
 python3 cleanup.py apply cleanup/owner_plan.csv --write
 ```
 
-The first command checks each approved row against Salesforce and shows what would change. The second makes the change. It works only if the first one has shown exactly the same rows.
+The first command checks each approved row against Salesforce and shows what would change. If you typed a new owner yourself, it also shows an email, so you can tell two people with one name apart.
 
-Each record is read again just before the write. If someone reassigned, closed, renamed or deleted it since the list was made, it is skipped. Only the owner is changed. Then the record is read back, and the tool tells you if something else in your org changed it too.
+The second command makes the change. It makes only the moves that the first one showed: that record, from that person, to that person. If a move is different by then, run the first command again.
 
-If Salesforce gives no clear answer, the run stops and says `UNKNOWN`. Wait and run the same command again. It looks for the change first, so nothing is written twice.
+Each record is read again just before the write. If someone reassigned, closed, renamed or deleted it since the list was made, it is skipped. The tool changes only the owner. Then it reads back:
+
+- the owner of the record
+- for a deal, its stage, amount and close date
+- for an account, who owns its open deals
+
+If automation in your org changed one of those, the tool says so. It doesn't look at anything else.
+
+If Salesforce gives no clear answer, the run stops and says `UNKNOWN`. Wait until the time it names and run the same command again. It looks for the change first, so nothing is written twice. If the record can't be found again, only that record is held up.
 
 The old owner of each record is saved in `cleanup/undo.jsonl` before the write. Keep that file. `--undo-file FILE` puts it somewhere else.
 
@@ -118,9 +129,9 @@ python3 cleanup.py undo cleanup/undo.jsonl
 python3 cleanup.py undo cleanup/undo.jsonl --write
 ```
 
-**Expect Salesforce to refuse this.** The record then stays with its new owner and the tool says `NOT UNDONE`. It can work if the person's login is on again. Salesforce also has an org setting and a permission, "Update Records with Inactive Owners", that should allow it. That path hasn't been tested on a real org.
+**Expect Salesforce to refuse this.** The record then stays with its new owner and the tool says `NOT UNDONE`. It works if the person's login is on again. Salesforce also has an org setting and a permission, "Update Records with Inactive Owners", that should allow it. That hasn't been tested on a real org.
 
-Undo leaves a record alone if someone changed its owner since, or closed the deal. It covers the moves of the last plan. `--all` covers every plan in the file, and `--only ID` picks records.
+Undo reads back the same things as `apply`. It leaves a record alone if someone changed its owner since, or closed the deal. It covers the moves of the last plan. `--all` covers every plan in the file, and `--only ID` picks records.
 
 ## What it never does
 
@@ -131,15 +142,17 @@ Undo leaves a record alone if someone changed its owner since, or closed the dea
 
 ## How it decides
 
-**Who left.** A normal user whose login is off and who owns an open deal or an account. A frozen login still counts as active. Logins of systems, partners and customers are left out.
+**Who left.** A normal user whose login is off and who owns an open deal or an account. Someone whose login is only frozen still counts as working here, so their records are not on the list. Logins of systems, partners and customers are left out.
 
-**New owner of a deal.** The owner of its account. If that person left too, the nearest active manager above the person who left.
+**Who is suggested.** Never someone whose login is off, or known to be frozen. The next rule is used instead.
+
+**New owner of a deal.** The owner of its account. If that person can't take it, the nearest active manager above the person who left.
 
 **New owner of an account.** The one active person with open deals there. If there are none or several, the nearest active manager.
 
 **Duplicates.** *Likely* is the same website domain. *Possible* is the same name, unless both have websites and those differ. A parent and its child accounts are not called duplicates.
 
-**Fixed.** The tool read the record and the problem is gone, or the record was deleted. If it can't see a record any more, it says "can't tell".
+**Fixed.** The tool read the record and the problem is gone, or the record was deleted. A record of someone who left is fixed when a person who works there owns it. If it went to a system login, or can't be seen any more, it is listed under "can't tell".
 
 The full rules are in [docs/SPEC.md](docs/SPEC.md).
 
@@ -154,6 +167,10 @@ Use this if you also want a suggested owner with a reason, a check just before e
 - Once someone has no open deals and no accounts, they drop off the list, even if contacts, leads or tasks are still theirs. Save `left_behind.csv` first.
 - Moving an account moves only the account. That was measured through the API. Its contacts, deals and tasks stay where they are.
 - A new owner can change who sees a record. Salesforce says that manual sharing and account teams may be removed when the owner changes. That wasn't tested here.
+- An integration that uses an ordinary user login looks like a person. It can be suggested as a new owner, and if its login is off it shows up as someone who left. Read the names before you type `yes`.
+- A real word that looks like a legal ending is dropped from a company name. "Luna Spa" is read as "Luna", because SpA is a kind of company in Italy. So two different names can show up as a possible duplicate.
+- Only common shared websites are known, like linkedin.com. Accounts that use another one can show up as likely duplicates.
+- If you use `--out` inside a git folder, don't commit the files. They hold names from your CRM.
 - If accounts stand for people and not companies, two people with one name can show up as possible duplicates.
 - A spreadsheet can turn a deal named "Mar 2026" into a date. The row is then skipped, because the name no longer matches. Type the `yes` in a text editor instead.
 - The dry run makes 4 requests to Salesforce for each approved row. `--write` makes 7 for a deal and 9 for an account. A new owner typed as a name or an email takes 2 more. Your org has a daily limit, so approve a few hundred rows at a time, not thousands.
