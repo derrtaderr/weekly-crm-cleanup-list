@@ -1,5 +1,6 @@
 """What is wrong in the CRM: records of people who left, stale deals, likely duplicate accounts. Reads only."""
 import datetime as dt
+import functools
 import re
 import urllib.parse
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ class Twin:
     why: str
 
 
+@functools.lru_cache(maxsize=None)
 def site(url):
     """The domain of a website, however it was typed. Blank if it can't be read, or if many companies share it."""
     url = (url or "").strip().lower()
@@ -65,6 +67,7 @@ def site(url):
     return host[4:] if host.startswith("www.") else host
 
 
+@functools.lru_cache(maxsize=None)
 def name_key(name):
     """A company name without case, punctuation and legal endings. Blank if nothing is left."""
     words = re.findall(r"[^\W_]+", re.sub("[.'\u2018\u2019`]", "", (name or "").casefold()))
@@ -195,7 +198,7 @@ class Crm:
             if other:
                 found.append(Twin(a, other, "likely", f"Same website domain ({domain})."))
             else:
-                other = next((o for o in same_name if name and not self._family(a, o) and not self._clash(domain, site(o["Website"]))), None)
+                other = next((o for o in same_name if name and not self._clash(domain, site(o["Website"])) and not self._family(a, o)), None)
                 if other:
                     found.append(Twin(a, other, "possible", "Same name, and their websites don't say they are two companies."))
             same_site.append(a)
