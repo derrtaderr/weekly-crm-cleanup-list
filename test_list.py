@@ -190,6 +190,8 @@ class SiteTests(unittest.TestCase):
             self.assertEqual(jobs.site(url), "", url)
 
     def test_a_site_many_companies_share_says_nothing_about_one(self):
+        for url in ("fb.com/acme", "https://sites.google.co.uk/acme", "acme.pages.dev"):
+            self.assertEqual(jobs.site(url), "", url)
         for url in ("linkedin.com/company/acme", "https://uk.linkedin.com/company/acme", "sites.google.com/view/acme", "acme.wixsite.com/home",
                     "facebook.com/acme", "gmail.com"):
             self.assertEqual(jobs.site(url), "", url)

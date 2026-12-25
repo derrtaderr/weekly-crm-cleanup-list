@@ -20,7 +20,7 @@ SHARED_SITES = {
     "google.com", "goo.gl", "bit.ly", "linktr.ee", "medium.com", "github.com", "github.io", "gitlab.io", "notion.site", "notion.so",
     "wixsite.com", "wix.com", "squarespace.com", "wordpress.com", "blogspot.com", "weebly.com", "webflow.io", "godaddysites.com",
     "myshopify.com", "shopify.com", "etsy.com", "amazon.com", "ebay.com", "carrd.co", "framer.website", "netlify.app", "vercel.app",
-    "herokuapp.com", "business.site", "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "example.com",
+    "herokuapp.com", "fb.com", "google.co.uk", "pages.dev", "business.site", "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "example.com",
 }
 
 LEGAL = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "plc", "lp", "llp", "pllc", "gmbh", "ag", "kg",
