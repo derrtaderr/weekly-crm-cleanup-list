@@ -21,9 +21,9 @@ import files
 import jobs
 import report
 import salesforce
+import undo_record
 import weekly
 from salesforce import Problem, Unknown, clean
-from undo_record import UndoLog
 
 
 def cmd_list(args):
@@ -65,7 +65,7 @@ def read_plan(path, org):
     """The approved rows of a plan, as (line number, row), after checking the whole plan was made for this org."""
     rows = files.read_csv(path, report.PLAN, "Use the owner_plan.csv that list wrote.")
     for line, r in rows:
-        sound = (salesforce.kind_of(r["record_id"]) in report.KIND and salesforce.full_id(r["owner_id"], "User") and r["plan_id"]
+        sound = (salesforce.kind_of(r["record_id"]) in jobs.KIND and salesforce.full_id(r["owner_id"], "User") and r["plan_id"]
                  and salesforce.full_id(r["org_id"], "Organization"))
         if not sound:
             raise Problem(f"{path} line {line} is damaged or was cut short. Run list again.")
@@ -155,8 +155,11 @@ def cmd_apply(args):
     if args.write:
         if not was_shown(args.plan, approved):
             raise Problem("No dry run has shown exactly these approved rows yet. Run apply without --write first and read it.")
-        log = UndoLog(args.undo_file or os.path.join(os.path.dirname(args.plan), "undo.jsonl"), me["org"])
+        log = undo_record.UndoLog(args.undo_file or os.path.join(os.path.dirname(args.plan), "undo.jsonl"), me["org"])
         try:
+            if log.settle(sf, me["user"]):
+                print("Nothing was written.")
+                return 1
             return write_rows(sf, log, me["user"], approved)
         finally:
             log.close()
@@ -179,7 +182,7 @@ def was_shown(plan, approved):
 
 def place(line, row):
     """How a row is named when something is wrong with it: no names, because people paste these lines into tickets."""
-    return f"Line {line}, {report.KIND[salesforce.kind_of(row['record_id'])]} {row['record_id']}"
+    return f"Line {line}, {undo_record.named(row['record_id'])}"
 
 
 def once(approved, row):
@@ -222,7 +225,7 @@ def dry_run(sf, approved):
 
 
 WATCHED = {"StageName": "stage", "Amount": "amount", "CloseDate": "close date"}
-KINDS = ("moved", "not checked", "unknown", "already done", "skipped", "not done")
+KINDS = ("moved", "found", "not checked", "unknown", "already done", "skipped", "not done")
 
 
 class Before:
@@ -257,22 +260,36 @@ def move_row(sf, log, move, **who):
     entry = log.start(record=move.id, old=move.old["Id"], new=move.new["Id"], **who)
     try:
         sf.set_owner(move.kind, move.id, move.new["Id"])
-    except Problem:
-        log.write(entry, state="not written")
-        raise
+        done = {"state": "done"}
+    except Problem as e:
+        if not e.unsure:
+            log.write(entry, state="not written")
+            raise
+        done = {"state": "done", "found": True}
+        try:
+            found = undo_record.owner_of(sf, move.id) == move.new["Id"]
+        except Problem:
+            found = False
+        if not found:
+            raise Unknown(f"{str(e).rstrip('.')}. The write may or may not have happened, and may still finish. Wait a few minutes and run the same "
+                          "command again. It looks before it writes. If the same row fails again, clear its yes, look at a new dry run and "
+                          f"carry on with the others. {log.keep()}") from None
     try:
-        log.write(entry, state="done")
+        log.write(entry, **done)
     except Problem as e:
         raise Unknown(f"Salesforce made the change, but it isn't in the undo record. {e} Run the same command again once that is fixed. "
                       "It looks before it writes.") from None
     try:
         wrong = before.wrong(move.new["Id"])
-        if not wrong:
+        if not wrong and "found" not in done:
             log.write(entry, verified=True)
     except Problem as e:
         wrong = [str(e).rstrip(".")]
     if wrong:
         return "not checked", f"MOVED BUT NOT CHECKED: {'; '.join(wrong)}. Automation in your org may have done this. Look at the record."
+    if "found" in done:
+        return "found", ("Found with the new owner after Salesforce gave no clear answer. Someone may have done it by hand, so undo will leave "
+                         "it to you.")
     return "moved", "Moved and checked."
 
 
@@ -287,7 +304,7 @@ def write_rows(sf, log, user, approved):
                 kind, words = "already done", f"{move}."
             else:
                 kind, words = move_row(sf, log, move, user=user, plan=row["plan_id"])
-                words = f"{move}. {words}" if kind == "moved" else f"{place(line, row)}: {words}"
+                words = f"{move}. {words}" if kind in ("moved", "found") else f"{place(line, row)}: {words}"
         except Skip as e:
             kind, words = "skipped", f"{place(line, row)}: SKIPPED. {e}"
         except Unknown as e:
@@ -301,11 +318,11 @@ def write_rows(sf, log, user, approved):
             print(f"Stopped here. {report.count(left, 'row')} {'was' if left == 1 else 'were'} not tried.")
             break
     print(f"\n{tally(count, KINDS)}")
-    if count["moved"] or count["not checked"]:
+    if count["moved"] or count["found"] or count["not checked"]:
         print("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.")
     if log.entries:
         print(f"Undo record: {log.path}")
-    return 1 if set(count) - {"moved", "already done"} else 0
+    return 1 if set(count) - {"moved", "found", "already done"} else 0
 
 
 # --- command line --------------------------------------------------------------------------------------------
@@ -331,6 +348,9 @@ def main(argv=None):
         return args.run(args)
     except Problem as e:
         print(e, file=sys.stderr)
+    except KeyboardInterrupt:
+        print("Stopped. Run the same command again to pick up where it left off.", file=sys.stderr)
+        return 130
     except OSError as e:
         print(clean(f"Couldn't use {e.filename}: {e.strerror}" if e.filename else f"Couldn't read or save a file: {e}"), file=sys.stderr)
     return 1
