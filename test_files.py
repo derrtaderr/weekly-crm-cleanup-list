@@ -41,6 +41,11 @@ class SaveTests(FileCase):
         self.assertEqual(files.read_csv(self.path, ["name"], ""), [
             (2, {"name": "Zoë, Ltd", "why": ""}), (4, {"name": "'=cmd", "why": 'say "hi"\nthere'})])
 
+    def test_a_cell_another_country_would_split_is_quoted(self):
+        files.save_csv(self.path, ["name", "why"], [["Lee; Co", "a\tb"], ["plain", " x"], ['say "hi"', "a,b"], ["a\nb", None]])
+        with open(self.path, encoding="utf-8-sig", newline="") as f:
+            self.assertEqual(f.read(), 'name,why\r\n"Lee; Co","a\tb"\r\nplain, x\r\n"say ""hi""","a,b"\r\n"a\nb",\r\n')
+
     def test_a_failure_leaves_the_old_file_and_no_half_file(self):
         self.put(b"old")
         with mock.patch.object(os, "replace", side_effect=OSError(errno.ENOSPC, "No space left on device")):
