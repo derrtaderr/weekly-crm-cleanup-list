@@ -405,10 +405,11 @@ class LastMomentTests(ApplyCase):
     def test_a_change_made_while_the_row_was_being_checked(self):
         cy, real = self.user("Cy"), self.fake.rest
         for rid in (self.acct, self.deal_id):
-            for change in ({"OwnerId": cy}, {"IsDeleted": True}):
+            for change in ({"OwnerId": cy}, {"IsDeleted": True}, {"Name": "Another"}) + (({"IsClosed": True},) if rid == self.deal_id else ()):
                 with self.subTest(rid=rid, change=change):
                     self.approve("Copper" if rid == self.acct else "Renewal")
                     self.apply()
+                    before = dict(self.org.get("Account" if rid == self.acct else "Opportunity", rid))
 
                     def rest(method, path, body, rid=rid, change=change):
                         out = real(method, path, body)
@@ -420,7 +421,7 @@ class LastMomentTests(ApplyCase):
                     self.fake.rest = real
                     self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
                     self.assertIn("SKIPPED. It changed while it was being checked.", self.out)
-                    self.org.get("Account" if rid == self.acct else "Opportunity", rid).update(OwnerId=self.ana, IsDeleted=False)
+                    self.org.get("Account" if rid == self.acct else "Opportunity", rid).update(before)
 
 
 class TerminalTests(ApplyCase):
