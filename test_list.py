@@ -314,5 +314,17 @@ class DuplicateTests(CrmCase):
         self.assertEqual({r: self.read().open_deals(r) for r in (a, b)}, {a: 2, b: 1})
 
 
+class HiddenOwnerTests(CrmCase):
+    def test_records_whose_owner_you_can_not_see_are_counted(self):
+        # Without this, a person who left but is hidden from you would look like nobody left.
+        ana = self.gone("Ana")
+        self.account("Harbor", ana)
+        self.deal("Renewal", None, ana)
+        self.account("Copper", self.user("Bo"))
+        self.org.hide(ana)
+        crm = self.read()
+        self.assertEqual((crm.handovers(), {r["Name"] for r in crm.hidden_owner()}), ([], {"Harbor", "Renewal"}))
+
+
 if __name__ == "__main__":
     unittest.main()

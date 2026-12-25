@@ -224,3 +224,7 @@ class Crm:
 
     def open_deals(self, account_id):
         return len(self.deals_at.get(account_id, ()))
+
+    def hidden_owner(self):
+        """Records whose owner this user can't see, so there is no telling whether that person left."""
+        return [r for rows in (self.deals, self.accounts) for r in rows.values() if r["OwnerId"] not in self.users]
