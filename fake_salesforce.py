@@ -233,7 +233,7 @@ class FakeSalesforce:
     """Serve an Org on this machine. `url` is the address to use as SF_INSTANCE_URL."""
 
     def __init__(self, org, port=0):
-        self.org, self.lock = org, threading.Lock()
+        self.org, self.lock, self.page_size, self.cursors = org, threading.Lock(), 2000, {}
         self.server = Server(("127.0.0.1", port), Handler)
         self.server.fake = self
         self.url = f"http://127.0.0.1:{self.server.server_port}"
@@ -249,5 +249,17 @@ class FakeSalesforce:
         url = urllib.parse.urlsplit(path)
         if method == "GET" and url.path == f"{API}/query":
             rows = Query(self.org, urllib.parse.parse_qs(url.query)["q"][0]).run()
-            return 200, {"totalSize": len(rows), "done": True, "records": rows}
+            key = f"01g{len(self.cursors):015d}"
+            self.cursors[key] = rows
+            return 200, self.page(key, 0)
+        m = re.fullmatch(f"{API}/query/(01g\\d+)-(\\d+)", url.path)
+        if method == "GET" and m and m.group(1) in self.cursors:
+            return 200, self.page(m.group(1), int(m.group(2)))
         raise ApiError(404, "NOT_FOUND", "The requested resource does not exist")
+
+    def page(self, key, start):
+        rows, end = self.cursors[key], start + self.page_size
+        out = {"totalSize": len(rows), "done": end >= len(rows), "records": rows[start:end]}
+        if not out["done"]:
+            out["nextRecordsUrl"] = f"{API}/query/{key}-{end}"
+        return out

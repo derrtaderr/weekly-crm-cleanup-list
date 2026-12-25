@@ -74,6 +74,17 @@ class QueryTests(FakeCase):
         status, body = self.soql("SELECT Id FROM Nope")
         self.assertEqual((status, body[0]["errorCode"]), (400, "INVALID_TYPE"))
 
+    def test_long_results_come_in_pages(self):
+        self.sf.page_size = 2
+        for i in range(3):
+            self.org.add("Account", Name=f"N{i}")
+        _, first = self.soql("SELECT Name FROM Account")
+        self.assertEqual((len(first["records"]), first["done"], first["totalSize"]), (2, False, 5))
+        second = json.loads(self.call("GET", first["nextRecordsUrl"])[1])
+        self.assertEqual((len(second["records"]), second["done"]), (2, False))
+        third = json.loads(self.call("GET", second["nextRecordsUrl"])[1])
+        self.assertEqual((third["done"], third["totalSize"], "nextRecordsUrl" in third), (True, 5, False))
+
 
 if __name__ == "__main__":
     unittest.main()
