@@ -158,6 +158,35 @@ class DemoTests(unittest.TestCase):
             self.assertNotIn(bad, self.readme())
 
 
+class PaperTests(unittest.TestCase):
+    """The spec and the product notes name tests, so the names have to be real."""
+
+    def text(self, name):
+        with open(os.path.join(HERE, name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_spec_names_every_test_file(self):
+        named = set(re.findall(r"unittest (test_\w+)", self.text("docs/SPEC.md")))
+        self.assertEqual(named, {f[:-3] for f in os.listdir(HERE) if f.startswith("test_") and f.endswith(".py")})
+
+    def test_the_metrics_name_real_tests_and_count_real_lines(self):
+        text = self.text(".vibecodepm/metrics.md")
+        named = re.findall(r"`(test_\w+\.\w+)`", text)
+        self.assertTrue(named)
+        suite = unittest.defaultTestLoader.loadTestsFromNames(named)
+        self.assertGreaterEqual(suite.countTestCases(), len(named))
+        code = self.text("undo_record.py") + self.text("cleanup.py")
+        for key, value in re.findall(r"""grep -c '"(\w+)": (.+?)'""", text):
+            self.assertIn(f'{key}={value.replace("true", "True")}' if value == "true" else value, code + 'found=True')
+
+    def test_the_flow_quotes_what_the_tool_says(self):
+        code = "".join(self.text(f) for f in ("cleanup.py", "report.py", "undo_record.py", "weekly.py"))
+        quotes = re.findall(r'"([^"]+)"', self.text(".vibecodepm/flow.md").split("## States")[1])
+        self.assertTrue(quotes)
+        for q in quotes:
+            self.assertIn(q, code)
+
+
 class PracticeServerTests(unittest.TestCase):
     def test_it_prints_the_two_settings_and_answers(self):
         p = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "fake_salesforce.py"), "--port", "0"], stdout=subprocess.PIPE, text=True)
