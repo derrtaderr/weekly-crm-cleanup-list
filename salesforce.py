@@ -72,8 +72,8 @@ class Salesforce:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            e.close()
-            raise Problem(f"Salesforce couldn't answer (HTTP {e.code}). Try again later.", unsure=True) from None
+            with e:
+                raise refusal(e.code, e.read()) from None
 
     def query(self, soql, deleted=False):
         """Every row of a query, across all its pages. With `deleted`, also records in the recycle bin."""
@@ -100,6 +100,34 @@ class Salesforce:
                     raise not_an_answer()
                 rows[r["Id"]] = r
         return list(rows.values())
+
+
+def refusal(status, body):
+    """The plain line for an error answer, marked unsure unless it proves nothing was written."""
+    try:
+        first = json.loads(body)[0]
+        problem = explain(first["errorCode"], first.get("message") or "")
+        problem.unsure = status >= 500 or status == 408
+        return problem
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return Problem(f"Salesforce couldn't answer (HTTP {status}). Try again later.", unsure=True)
+
+
+def explain(code, message):
+    """Turn a Salesforce error into one plain line, without the user ids it may hold."""
+    message = re.sub(r"\b005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?\b", "a user", message)
+    if code in ("INVALID_SESSION_ID", "INVALID_AUTH_HEADER"):
+        return Problem("Your Salesforce access token has expired or isn't valid. Get a new one and set SF_ACCESS_TOKEN again.", stop=True)
+    if code == "REQUEST_LIMIT_EXCEEDED":
+        return Problem("Salesforce's request limit for your org is used up for now. Try again later.", stop=True)
+    if code == "INACTIVE_OWNER_OR_USER":
+        return Problem("Salesforce won't give a record to someone whose login is off, unless your org allows it and you have the "
+                       "permission Update Records with Inactive Owners.")
+    if code == "FIELD_CUSTOM_VALIDATION_EXCEPTION":
+        return Problem(f"A validation rule in your org blocked this: {message}")
+    if code in ("INVALID_FIELD", "INVALID_TYPE") or code.startswith(("INSUFFICIENT_ACCESS", "API_DISABLED")):
+        return Problem(f"Your Salesforce user is missing a permission this needs. Salesforce said: {message}")
+    return Problem(f"Salesforce refused this ({code}): {message}")
 
 
 def parsed(body):

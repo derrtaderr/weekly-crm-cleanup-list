@@ -145,5 +145,69 @@ class IncompleteReadTests(CrmCase):
                 self.refused({"totalSize": 2, "done": False, "records": [{"Id": "a"}], "nextRecordsUrl": path})
 
 
+class PlainErrorTests(CrmCase):
+    """Each failure a person can act on is one plain line."""
+
+    def said(self, status, body):
+        self.fake.answer_next("GET", status, body)
+        with self.assertRaises(sf.Problem) as c:
+            sf.connect().query("SELECT Id FROM Account")
+        text = str(c.exception)
+        self.assertNotIn("\n", text)
+        return text, c.exception
+
+    def error(self, code, message="", fields=()):
+        return [{"errorCode": code, "message": message, "fields": list(fields)}]
+
+    def test_expired_token_stops_the_run(self):
+        text, e = self.said(401, self.error("INVALID_SESSION_ID", "Session expired or invalid"))
+        self.assertIn("SF_ACCESS_TOKEN", text)
+        self.assertTrue(e.stop)
+
+    def test_rate_limit_stops_the_run(self):
+        text, e = self.said(403, self.error("REQUEST_LIMIT_EXCEEDED", "TotalRequests Limit exceeded."))
+        self.assertIn("request limit", text)
+        self.assertTrue(e.stop)
+
+    def test_missing_permission(self):
+        text, e = self.said(403, self.error("INSUFFICIENT_ACCESS_OR_READONLY", "insufficient access rights"))
+        self.assertIn("permission", text)
+        self.assertFalse(e.stop)
+
+    def test_hidden_field_is_a_permission_problem(self):
+        text, _ = self.said(400, self.error("INVALID_FIELD", "\nSELECT Amount\n  ^\nNo such column 'Amount' on entity 'Opportunity'."))
+        self.assertIn("permission", text)
+        self.assertIn("'Amount'", text)
+
+    def test_validation_rule_keeps_the_orgs_own_words(self):
+        text, _ = self.said(400, self.error("FIELD_CUSTOM_VALIDATION_EXCEPTION", "Pick a region first"))
+        self.assertIn("validation rule", text)
+        self.assertIn("Pick a region first", text)
+
+    def test_a_login_that_is_off(self):
+        # Salesforce's own message holds the user's id. Ours doesn't.
+        text, e = self.said(400, self.error("INACTIVE_OWNER_OR_USER",
+                                            "operation performed with inactive user [005000001000002AAA] as owner of account"))
+        self.assertIn("login is off", text)
+        self.assertIn("Update Records with Inactive Owners", text)
+        self.assertNotIn("005", text)
+        self.assertFalse(e.stop or e.unsure)
+
+    def test_a_user_id_in_salesforces_own_words_is_left_out(self):
+        for uid in ("005000001000002AAA", "005000001000002"):
+            text, _ = self.said(400, self.error("SOMETHING_ELSE", f"not allowed for user [{uid}] here"))
+            self.assertIn("not allowed for user [a user] here", text)
+
+    def test_other_errors_show_the_code(self):
+        self.assertIn("UNABLE_TO_LOCK_ROW", self.said(400, self.error("UNABLE_TO_LOCK_ROW", "unable to obtain lock"))[0])
+
+    def test_a_web_page_instead_of_an_answer(self):
+        self.assertIn("503", self.said(503, "<html>Down for maintenance</html>")[0])
+
+    def test_control_characters_never_reach_the_terminal(self):
+        text, _ = self.said(400, self.error("FIELD_CUSTOM_VALIDATION_EXCEPTION", "bad\x1b[2J\u202egnp"))
+        self.assertNotRegex(text, "[\x00-\x1f\u202e]")
+
+
 if __name__ == "__main__":
     unittest.main()
