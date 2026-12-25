@@ -1,5 +1,7 @@
 """The files the tool writes and reads back. Partly from test_fix_export.py in github.com/derrtaderr/funnel-leak-report."""
+import csv
 import errno
+import io
 import os
 import shutil
 import tempfile
@@ -28,14 +30,32 @@ class FileCase(unittest.TestCase):
 
 class SafeCellTests(unittest.TestCase):
     def test_only_text_that_starts_like_a_formula_changes(self):
-        for bad in ("=1+1", "+1+cmd", "-2+3", "@SUM(A1)", "\t=1", "\r=1", "  =1", "\uff1d1"):
+        for bad in ("=1+1", "+1+cmd", "-2+3", "@SUM(A1)", "  =1", "\uff1d1"):
             self.assertEqual(files.safe_cell(bad), "'" + bad)
-        for fine in ("Acme", "a=b", "-500.0", "+15", "", "2026-01-01"):
+        for fine in ("Acme", "a=b", "-500.0", "+15", "", "2026-01-01", "Lee; Co", "a\tb", "a, -b", "say \"=1\""):
             self.assertEqual(files.safe_cell(fine), fine)
         self.assertEqual(files.safe_cell(None), "")
 
+    def test_a_formula_after_a_place_where_a_spreadsheet_may_split(self):
+        for bad, safe in (("Acme;=1+1;x", "Acme;'=1+1;x"), ("a\t@b", "a\t'@b"), ("a\n-1", "a\n'-1"), ("a\r+1", "a\r'+1"), ("a; \uff1d1", "a;' \uff1d1"),
+                          ('a;"=1"', 'a;\'"=1"'), ("a;\t=1", "a;'\t'=1"), ("\t=1", "\t'=1")):
+            with self.subTest(bad=bad):
+                self.assertEqual(files.safe_cell(bad), safe)
+                self.assertEqual(files.safe_cell(safe), safe, "a second time changes nothing")
+
 
 class SaveTests(FileCase):
+    def test_no_cell_is_a_formula_whatever_a_spreadsheet_splits_on(self):
+        starts = [f"{split}{gap}{sign}1+1" for split in ("", "x;", "x\t", "x\n", "x\r\n", "x,", ";;", '";', "\t;") for gap in ("", " ", '"', '" "', "\n", "\u00a0")
+                  for sign in ("=", "+", "-", "@", "\uff1d")]
+        for end in ("", ";x", ";", '"', '";'):
+            files.save_csv(self.path, ["name", "why", "x"], [[start + end] * 3 for start in starts])
+            with open(self.path, encoding="utf-8-sig", newline="") as f:
+                text = f.read()
+            for mark in ";\t,":
+                cells = [c for row in csv.reader(io.StringIO(text, newline=""), delimiter=mark) for c in row]
+                self.assertEqual([c for c in cells if c.strip()[:1] in tuple("=+-@\uff1d")], [], repr(mark))
+
     def test_a_saved_file_reads_back_the_same(self):
         files.save_csv(self.path, ["name", "why"], [["Zoë, Ltd", None], ["=cmd", 'say "hi"\nthere']])
         self.assertEqual(files.read_csv(self.path, ["name"], ""), [
