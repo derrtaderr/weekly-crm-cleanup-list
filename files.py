@@ -5,7 +5,6 @@ Partly from fix_deals.py, github.com/derrtaderr/funnel-leak-report.
 import contextlib
 import csv
 import hashlib
-import io
 import json
 import os
 import re
@@ -44,11 +43,13 @@ def not_saved(path, e):
 
 def save_csv(path, header, rows):
     """The mark utf-8-sig adds at the start is what makes Excel read accented names correctly."""
-    out = io.StringIO()
-    w = csv.writer(out)
-    w.writerow(header)
-    w.writerows([safe_cell(v) for v in row] for row in rows)
-    save(path, out.getvalue(), "utf-8-sig")
+    lines = [",".join(quoted(safe_cell(v)) for v in row) + "\r\n" for row in (header, *rows)]
+    save(path, "".join(lines), "utf-8-sig")
+
+
+def quoted(cell):
+    """A cell in quotes if it holds anything a spreadsheet may split on. In much of Europe that is a semicolon."""
+    return '"' + cell.replace('"', '""') + '"' if re.search('[",;\t\r\n]', cell) else cell
 
 
 def read_csv(path, needs, hint):
