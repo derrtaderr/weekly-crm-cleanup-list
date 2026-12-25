@@ -219,5 +219,39 @@ class WriteTests(ApplyCase):
         self.assertIn("1 moved, 1 skipped.", self.out)
 
 
+class DryRunFirstTests(ApplyCase):
+    def refused(self):
+        self.apply("--write")
+        self.assertEqual((self.code, self.fake.writes), (1, []))
+        self.assertIn("No dry run has shown exactly these approved rows yet. Run apply without --write first and read it.", self.out)
+
+    def test_nothing_is_written_before_a_dry_run(self):
+        self.approve()
+        self.refused()
+
+    def test_a_row_added_or_changed_after_the_dry_run_has_to_be_shown_first(self):
+        rows = self.approve("Copper")
+        self.apply()
+        self.write_plan([{**r, "approve": "yes"} for r in rows])
+        self.refused()
+        self.write_plan([{**r, "new_owner": "Bo Diaz"} for r in rows])
+        self.refused()
+        self.write_plan(rows)
+        self.apply("--write")
+        self.assertEqual((self.code, len(self.fake.writes)), (0, 1), self.out)
+
+    def test_a_dry_run_of_another_plan_does_not_count(self):
+        rows = self.approve()
+        self.apply()
+        self.write_plan([{**r, "plan_id": "another"} for r in rows])
+        self.refused()
+
+    def test_the_file_that_remembers_it_holds_no_names(self):
+        self.approve()
+        self.apply()
+        with open(self.path("c/owner_plan.csv.shown")) as f:
+            self.assertRegex(f.read(), r"^[0-9a-f]{64}\n$")
+
+
 if __name__ == "__main__":
     unittest.main()
