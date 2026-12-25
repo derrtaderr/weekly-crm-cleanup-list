@@ -130,6 +130,13 @@ class Salesforce:
             raise Problem(f"Salesforce sent {len(rows)} of {total} records, so the list would be short. Run it again.", stop=True)
         return rows
 
+    def set_owner(self, kind, rid, owner):
+        """Give one record to another user. Nothing else is sent."""
+        answer = self._send("PATCH", f"/services/data/v{API}/sobjects/{kind}/{rid}", json.dumps({"OwnerId": owner}).encode(),
+                            {"Content-Type": "application/json"})
+        if answer.strip():  # a write that worked has nothing to say
+            raise not_an_answer()
+
     def find(self, kind, fields, field, values, also=None, deleted=False):
         """Rows where a field is one of the values. Long lists take several queries."""
         values, rows = sorted(set(values)), {}
