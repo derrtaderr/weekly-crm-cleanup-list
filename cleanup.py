@@ -145,6 +145,10 @@ class Move:
             raise Skip("The person it belongs to can log in again.")
         self.old = old[0]
 
+    def ids(self):
+        """What a dry run has to have shown before this is written. A name in the plan can mean another person by then."""
+        return [self.id, self.old["Id"], self.new["Id"]]
+
     def __str__(self):
         change = f"already with {self.new['Name']}" if self.done else f"{self.old['Name']} -> {self.new['Name']}"
         return clean(f"{self.row['Name']} ({self.id}): {change}")
@@ -158,31 +162,36 @@ def cmd_apply(args):
         print("No rows are approved, so there is nothing to do.")
         return 0
     if args.write:
-        if not was_shown(args.plan, approved):
+        shown = last_shown(args.plan, approved)
+        if shown is None:
             raise Problem("No dry run has shown exactly these approved rows yet. Run apply without --write first and read it.")
         log = undo_record.UndoLog(args.undo_file or os.path.join(os.path.dirname(args.plan), "undo.jsonl"), me["org"])
         try:
             if log.settle(sf, me["user"]):
                 print("Nothing was written.")
                 return 1
-            return write_rows(sf, log, me["user"], approved) or int(log.damaged > 0)
+            return write_rows(sf, log, me["user"], approved, shown) or int(log.damaged > 0)
         finally:
             log.close()
-    code = dry_run(sf, approved)
-    files.save(f"{args.plan}.shown", fingerprint(approved) + "\n")
+    code, moves = dry_run(sf, approved)
+    files.save(f"{args.plan}.shown", json.dumps({"rows": fingerprint(approved), "moves": moves}) + "\n")
     return code
 
 
 def fingerprint(approved):
-    """What a dry run showed: which records go to whom."""
+    """The approved rows as the plan has them."""
     seen = sorted([r[c] for c in ("plan_id", "record_id", "owner_id", "new_owner")] for _, r in approved)
     return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
 
 
-def was_shown(plan, approved):
-    with contextlib.suppress(FileNotFoundError), open(f"{plan}.shown", encoding="utf-8") as f:
-        return f.read().strip() == fingerprint(approved)
-    return False
+def last_shown(plan, approved):
+    """The moves a dry run of exactly these rows spelled out, or None if there was none."""
+    try:
+        with open(f"{plan}.shown", encoding="utf-8") as f:
+            last = json.load(f)
+        return last["moves"] if last["rows"] == fingerprint(approved) else None
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return None
 
 
 def place(line, row):
@@ -203,7 +212,8 @@ def tally(count, kinds):
 
 
 def dry_run(sf, approved):
-    count, old = Counter(), Counter()
+    """Show what would happen. Returns the exit code and the moves that were shown."""
+    count, old, moves = Counter(), Counter(), []
     for line, row in approved:
         try:
             once(approved, row)
@@ -212,6 +222,7 @@ def dry_run(sf, approved):
             count["already done" if move.done else "would move"] += 1
             if not move.done:
                 old[move.old["Name"]] += 1
+                moves.append(move.ids())
         except Skip as e:
             count["skipped"] += 1
             print(f"{place(line, row)}: SKIPPED. {e}")
@@ -226,7 +237,7 @@ def dry_run(sf, approved):
     print(f"\nDry run. Nothing was written. {tally(count, ('would move', 'already done', 'skipped', 'not possible'))}")
     if count["would move"]:
         print("If that is right, run the same command again with --write.")
-    return 1 if count["skipped"] or count["not possible"] else 0
+    return 1 if count["skipped"] or count["not possible"] else 0, moves
 
 
 WATCHED = {"StageName": "stage", "Amount": "amount", "CloseDate": "close date"}
@@ -308,7 +319,7 @@ def move_row(sf, log, move, **who):
     return "moved", "Moved and checked."
 
 
-def write_rows(sf, log, user, approved):
+def write_rows(sf, log, user, approved, shown):
     count = Counter()
     for i, (line, row) in enumerate(approved):
         stop = False
@@ -317,6 +328,8 @@ def write_rows(sf, log, user, approved):
             move = Move(sf, row)
             if move.done:
                 kind, words = "already done", f"{move}."
+            elif move.ids() not in shown:
+                raise Problem("No dry run has shown this move. Run apply without --write, read it, and then write.")
             else:
                 kind, words = move_row(sf, log, move, user=user, plan=row["plan_id"])
                 words = f"{move}. {words}" if kind in ("moved", "found") else f"{place(line, row)}: {words}"
