@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 DEAL = ["Name", "AccountId", "OwnerId", "StageName", "Amount", "CloseDate", "LastActivityDate", "CreatedDate"]
 ACCOUNT = ["Name", "Website", "ParentId", "OwnerId", "LastActivityDate", "CreatedDate"]
+KIND = {"Opportunity": "deal", "Account": "account"}  # what people call them
 RECENT = 30  # days
 USER = ["Name", "IsActive", "UserType", "ManagerId"]
 

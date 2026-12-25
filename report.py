@@ -3,14 +3,13 @@ import re
 from collections import Counter
 from itertools import groupby
 
-from jobs import day
+from jobs import KIND, day
 from salesforce import clean
 
 PLAN = ["approve", "status", "type", "name", "account", "close_date", "current_owner", "new_owner", "why", "note", "undo", "record_id", "owner_id",
         "org_id", "plan_id"]
 LEFT = ["still_with", "type", "name", "record_id"]
 TITLE = "# CRM cleanup list"
-KIND = {"Opportunity": "deal", "Account": "account"}
 OFF = "'s login is off, and Salesforce refuses to give a record back to a login that is off."
 
 
