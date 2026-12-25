@@ -238,6 +238,15 @@ class DuplicateTests(CrmCase):
                 self.add(b)
                 self.assertEqual(self.pairs(), [("possible", b, a)])
 
+    def test_accents_typed_two_ways_and_marks_that_carry_meaning(self):
+        self.add("Cafe\u0301 Zoe\u0308")
+        self.add("Caf\u00e9 Zo\u00eb Inc")
+        self.assertEqual(self.pairs(), [("possible", "Caf\u00e9 Zo\u00eb Inc", "Cafe\u0301 Zoe\u0308")])
+        self.org.tables["Account"].clear()
+        for name in ("Cafe\u0301", "Cafe", "\u0915\u093f\u0932", "\u0915\u0940\u0932"):  # the last two differ only in a vowel sign
+            self.add(name)
+        self.assertEqual(self.pairs(), [])
+
     def test_names_that_are_not_the_same(self):
         for a, b in (("Copper Logistics", "Copper"), ("Acme North", "Acme South"), ("---", "***"), ("Inc", "LLC"), ("Co Op", "Op")):
             with self.subTest(a=a, b=b):

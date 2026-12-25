@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import sys
+import unicodedata
 import uuid
 from collections import Counter
 
@@ -112,14 +113,15 @@ def same_text(a, b):
     """Whether two names are the same, however a spreadsheet or a person typed them."""
     def plain(text):
         text = clean(text or "")
-        return (text[1:] if text[:1] == "'" else text).casefold()
+        return unicodedata.normalize("NFC", (text[1:] if text[:1] == "'" else text).casefold())
     return plain(a) == plain(b)
 
 
 def new_owner(sf, text):
     """The active person a new_owner cell names. Salesforce would also accept a system user, so this has to refuse one."""
-    text = clean(text or "")
-    text = text[1:] if text[:1] == "'" else text  # added to keep a spreadsheet from running it
+    typed = (text or "").strip()
+    typed = typed[1:] if typed[:1] == "'" else typed  # added to keep a spreadsheet from running it
+    text = clean(typed)
     if not text:
         raise Problem("new_owner is empty. Type a name, an email or a user id.")
     fields = ["Name", "IsActive", "UserType", "Email", "Username"]
@@ -130,7 +132,7 @@ def new_owner(sf, text):
         if found and named and not same_text(named[1], found[0]["Name"]):
             raise Problem("The name in new_owner isn't the name that goes with its user id. Replace the whole cell with one of them.")
     else:
-        found = list(jobs.by_id(u for f in ("Name", "Email", "Username") for u in sf.find("User", fields, f, [text])).values())
+        found = list(jobs.by_id(u for f in ("Name", "Email", "Username") for u in sf.find("User", fields, f, [text, typed])).values())
     active = [u for u in found if jobs.works(u)]
     if len(active) > 1:
         raise Problem(f"new_owner matches {len(active)} active people. Use an email or a user id.")
