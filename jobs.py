@@ -18,6 +18,9 @@ SHARED_SITES = {
     "herokuapp.com", "business.site", "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "example.com",
 }
 
+LEGAL = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "plc", "lp", "llp", "pllc", "gmbh", "ag", "kg",
+         "sa", "sas", "sarl", "srl", "spa", "bv", "nv", "ab", "as", "aps", "oy", "pty", "pte", "kk"}
+
 
 @dataclass
 class Handover:
@@ -60,6 +63,14 @@ def site(url):
     if any(host == s or host.endswith("." + s) for s in SHARED_SITES):
         return ""
     return host[4:] if host.startswith("www.") else host
+
+
+def name_key(name):
+    """A company name without case, punctuation and legal endings. Blank if nothing is left."""
+    words = re.findall(r"[^\W_]+", re.sub("[.'\u2018\u2019`]", "", (name or "").casefold()))
+    while words and words[-1] in LEGAL:
+        words.pop()
+    return "".join(words)
 
 
 def by_id(rows):
@@ -176,10 +187,22 @@ class Crm:
 
     def twins(self):
         """Each account that may be the same company as an older one, with the oldest such account."""
-        found, at_site = [], {}
+        found, at_site, named = [], {}, {}
         for a in sorted(self.accounts.values(), key=lambda a: (a["CreatedDate"], a["Id"])):
-            older = at_site.setdefault(site(a["Website"]), [])
-            if older and site(a["Website"]):
-                found.append(Twin(a, older[0], "likely", f"Same website domain ({site(a['Website'])})."))
-            older.append(a)
+            domain, name = site(a["Website"]), name_key(a["Name"])
+            same_site, same_name = at_site.setdefault(domain, []), named.setdefault(name, [])
+            other = next((o for o in same_site if domain), None)
+            if other:
+                found.append(Twin(a, other, "likely", f"Same website domain ({domain})."))
+            else:
+                other = next((o for o in same_name if name and not self._clash(domain, site(o["Website"]))), None)
+                if other:
+                    found.append(Twin(a, other, "possible", "Same name, and their websites don't say they are two companies."))
+            same_site.append(a)
+            same_name.append(a)
         return sorted(found, key=lambda t: (t.how, by_name(t.other), by_name(t.row)))
+
+    @staticmethod
+    def _clash(a, b):
+        """Whether two websites say these are two companies. A part of one website, like shop.acme.com, doesn't."""
+        return bool(a and b) and not f".{a}".endswith(f".{b}") and not f".{b}".endswith(f".{a}")
