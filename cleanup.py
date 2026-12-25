@@ -28,17 +28,19 @@ import weekly
 from salesforce import Problem, Unknown, clean
 
 
+CSVS = {"owner_plan.csv": report.PLAN, "left_behind.csv": report.LEFT}
+
+
 def cmd_list(args):
     out = {name: os.path.join(args.out, name) for name in ("list.md", "owner_plan.csv", "left_behind.csv", "last_run.json")}
     if not files.ours(out["list.md"], report.TITLE):
         raise not_ours(out["list.md"])
     earlier = {}
-    for name, columns in (("owner_plan.csv", report.PLAN), ("left_behind.csv", report.LEFT)):
+    for name, columns in CSVS.items():
         try:
             earlier[name] = files.read_csv(out[name], columns, "") if os.path.exists(out[name]) else []
         except files.WrongFile:
             raise not_ours(out[name]) from None
-    approved = any((r["approve"] or "").strip() for _, r in earlier["owner_plan.csv"])
     sf = salesforce.connect()
     me = sf.whoami()
     last = weekly.load(out["last_run.json"], me["org"], args.today)
@@ -47,12 +49,16 @@ def cmd_list(args):
     # Everything has been read. Files change only from here on.
     os.makedirs(args.out, exist_ok=True)
     print("\n".join([f"Cleanup list for {clean(me['org_name'])}, {args.today}", *report.summary(crm, change), ""]))
-    if approved:
-        print(f"Your last plan has a yes in it, so it's kept as {keep_aside(out['owner_plan.csv'])}. The new one starts empty.")
+    wrote = (last or {}).get("wrote", {})
+    for name, rows in earlier.items():
+        if rows and wrote.get(name) != files.digest(rows):
+            why = f"Your last {name} was changed by hand" if name in wrote else f"There is no telling whether your last {name} was changed by hand"
+            print(f"{why}, so it's kept as {keep_aside(out[name])}.")
     files.save(out["list.md"], report.markdown(crm, change, stays, me["org_name"]))
     files.save_csv(out["left_behind.csv"], report.LEFT, report.left_rows(crm, stays))
     files.save_csv(out["owner_plan.csv"], report.PLAN, report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))
-    weekly.save(out["last_run.json"], me["org"], args.today, change)
+    wrote = {name: files.digest(files.read_csv(out[name], columns, "")) for name, columns in CSVS.items()}
+    weekly.save(out["last_run.json"], me["org"], args.today, change, wrote)
     print(f"Read {out['list.md']}")
     if crm.handovers():
         plan = out["owner_plan.csv"]
@@ -65,7 +71,7 @@ def not_ours(path):
 
 
 def keep_aside(path):
-    """Give a plan someone worked on another name. Returns that name."""
+    """Give a file someone worked on another name. Returns that name."""
     base, n = path.removesuffix(".csv"), 1
     while os.path.exists(f"{base}_old_{n}.csv"):
         n += 1

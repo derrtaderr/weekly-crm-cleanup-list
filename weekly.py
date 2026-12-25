@@ -69,20 +69,21 @@ def load(path, org, today):
             day(item["since"]), day(item["seen"]), item["name"]
             if job not in ("owner", "stale", "twin") or not kind_of(rid) or job == "twin" and not kind_of(item["other"]):
                 raise ValueError
-        theirs, date, items = data["org"], day(data["date"]), data["items"]
+        theirs, date, items, wrote = data["org"], day(data["date"]), data["items"], dict(data.get("wrote", {}))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Problem(f"{path} is damaged or isn't a last run made by this tool. Move it away to start over.") from None
     if theirs != org:
         raise Problem(f"{path} is from another Salesforce org. Use another folder for this one.")
     if date > today:
         raise Problem(f"The last run was on {date}, which is after {today}. Check the date, or use another folder.")
-    return {"date": str(date), "items": items}
+    return {"date": str(date), "items": items, "wrote": wrote}
 
 
-def save(path, org, today, change):
+def save(path, org, today, change, wrote=None):
+    """Keep this run. `wrote` is a digest of each CSV file, to see next time whether a person changed it."""
     items = {key: {**item, "since": change.since.get(key, str(today)), "seen": str(today)} for key, item in change.items.items()}
     items.update({u.key: u.item for u in change.unsure})
-    files.save(path, json.dumps({"tool": TOOL, "org": org, "date": str(today), "items": items}, indent=1))
+    files.save(path, json.dumps({"tool": TOOL, "org": org, "date": str(today), "items": items, "wrote": wrote or {}}, indent=1))
 
 
 def compare(crm, last):

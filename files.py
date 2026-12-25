@@ -4,7 +4,9 @@ Partly from fix_deals.py, github.com/derrtaderr/funnel-leak-report.
 """
 import contextlib
 import csv
+import hashlib
 import io
+import json
 import os
 import re
 
@@ -69,6 +71,12 @@ def read_csv(path, needs, hint):
 
 def other_format(path):
     return Problem(f"{path} was saved in another text format. Save it again as CSV UTF-8.")
+
+
+def digest(rows):
+    """What is in the rows of a CSV file, however a spreadsheet wrote it. Columns with nothing in them don't count."""
+    seen = [sorted([k or "", v if isinstance(v, str) else ",".join(v)] for k, v in row.items() if v) for _, row in rows]
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
 
 
 def ours(path, start):
