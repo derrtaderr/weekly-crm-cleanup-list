@@ -1,4 +1,5 @@
 """What the list command writes: the owner plan, the readable list and what stays behind."""
+import csv
 import os
 import unittest
 
@@ -201,17 +202,57 @@ class EarlierFilesTests(ReportCase):
                 self.assertEqual((self.code, self.fake.hits, os.listdir(self.path("c")), self.text(name)), (1, hits, [name], text))
                 os.unlink(self.path(f"c/{name}"))
 
-    def test_a_plan_with_approvals_is_kept_under_another_name(self):
+    def kept(self, name, n=1):
+        return (f"Your last {name} was changed by hand, so it's kept as {self.path('c/' + name.replace('.csv', f'_old_{n}.csv'))}.\n")
+
+    def test_a_file_someone_worked_on_is_kept_under_another_name(self):
+        self.account("Harbor, Inc", self.ana)
+        self.org.add("Contact", Name="Dee", OwnerId=self.ana)
+        for name, row, column, value in (
+                ("owner_plan.csv", 0, "approve", "yes"), ("owner_plan.csv", 0, "new_owner", "Bo Diaz"), ("owner_plan.csv", 0, "note", "ask Bo first"),
+                ("owner_plan.csv", 0, "my own column", "call them"), ("left_behind.csv", 0, "name", "Dee, done")):
+            with self.subTest(column=column):
+                self.list()
+                self.assertNotIn("kept as", self.out)
+                rows = self.rows(name)
+                rows[row][column] = value
+                self.save_rows(name, rows)
+                text = self.text(name)
+                self.assertIn(self.kept(name), self.list())
+                self.assertEqual(self.code, 0)
+                old = name.replace(".csv", "_old_1.csv")
+                self.assertEqual(self.text(old), text)
+                self.assertNotEqual(self.text(name), text)
+                os.unlink(self.path(f"c/{old}"))
+
+    def save_rows(self, name, rows, **how):
+        with open(self.path(f"c/{name}"), "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, list(rows[0]), **how)
+            w.writeheader()
+            w.writerows(rows)
+
+    def test_the_next_one_gets_another_number(self):
         self.account("Harbor", self.ana)
-        self.list("2026-12-07")
-        self.assertNotIn("kept", self.out)
-        for n, date in ((1, "2026-12-14"), (2, "2026-12-21")):
-            text = self.text("owner_plan.csv").replace("\n,", "\nyes,", 1)
-            self.put("owner_plan.csv", text)
-            self.assertIn(f"Your last plan has a yes in it, so it's kept as {self.path(f'c/owner_plan_old_{n}.csv')}. The new one starts empty.",
-                          self.list(date))
-            self.assertEqual(self.text(f"owner_plan_old_{n}.csv"), text)
+        self.list()
+        for n in (1, 2):
+            rows = self.rows()
+            rows[0]["approve"] = "yes"
+            self.save_rows("owner_plan.csv", rows)
+            self.assertIn(self.kept("owner_plan.csv", n), self.list())
             self.assertEqual(self.rows()[0]["approve"], "")
+
+    def test_a_file_that_was_only_opened_and_saved_is_replaced(self):
+        self.account("Harbor", self.ana)
+        self.list()
+        self.save_rows("owner_plan.csv", [{**r, "": ""} for r in self.rows()], delimiter=";", quoting=csv.QUOTE_ALL)
+        self.assertNotIn("kept as", self.list())
+        self.assertEqual(sorted(os.listdir(self.path("c"))), ["last_run.json", "left_behind.csv", "list.md", "owner_plan.csv"])
+
+    def test_when_there_is_no_telling_it_is_kept(self):
+        self.account("Harbor", self.ana)
+        self.list()
+        os.unlink(self.path("c/last_run.json"))
+        self.assertIn("There is no telling whether your last owner_plan.csv was changed by hand, so it's kept as", self.list())
 
     def test_a_failed_run_changes_no_file(self):
         self.account("Harbor", self.ana)
