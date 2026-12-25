@@ -123,5 +123,80 @@ class FixedTests(WeeklyCase):
         self.assertEqual(self.after(fix), {"Harbor": "deleted", "Renewal": "deleted"})
 
 
+class CanNotTellTests(WeeklyCase):
+    """A record this user can't read looks the same as a fixed one, so it is never called fixed."""
+
+    def hidden_since(self, *records):
+        self.week(LAST_WEEK)
+        for r in records:
+            self.org.hide(r)
+        self.week()
+        self.assertEqual(self.fixed(), {})
+        return [u.name for u in self.change.unsure]
+
+    def test_a_record_that_is_hidden_now(self):
+        acct, deal = self.account("Harbor", self.ana), self.deal("Renewal", None, self.bo, CloseDate="2026-12-01")
+        self.assertEqual(self.hidden_since(acct, deal), ["Harbor", "Renewal"])
+
+    def test_the_owner_is_hidden_now(self):
+        self.account("Harbor", self.ana)
+        self.assertEqual(self.hidden_since(self.ana), ["Harbor"])
+
+    def test_either_of_two_accounts_is_hidden_now(self):
+        for i in (0, 1):
+            with self.subTest(hidden=i):
+                self.org.tables["Account"].clear()
+                self.org.hidden.clear()
+                pair = [self.account(n, self.bo, Website="ridge.example", CreatedDate=f"202{y}-01-01T00:00:00.000+0000")
+                        for y, n in enumerate(("Old", "New"))]
+                self.assertEqual(self.hidden_since(pair[i]), ["New"])
+                self.week(TODAY + dt.timedelta(60))
+
+    def test_a_record_deleted_for_good(self):
+        acct = self.account("Harbor", self.ana)
+        self.week(LAST_WEEK)
+        self.org.delete("Account", acct, purge=True)
+        self.week()
+        self.assertEqual(([u.name for u in self.change.unsure], self.fixed()), (["Harbor"], {}))
+
+    def test_a_deal_opened_again_while_we_were_reading(self):
+        deal = self.deal("Renewal", None, self.ana)
+        self.week(LAST_WEEK)
+        self.org.get("Opportunity", deal)["IsClosed"] = True
+        crm = jobs.Crm(salesforce.connect(), TODAY)
+        self.org.get("Opportunity", deal)["IsClosed"] = False
+        change = weekly.compare(crm, weekly.load(self.file, self.org.id, TODAY))
+        self.assertEqual((change.fixed, [u.name for u in change.unsure]), ([], ["Renewal"]))
+
+    def test_it_keeps_its_date_and_comes_back_as_still_open(self):
+        acct = self.account("Harbor", self.ana)
+        self.hidden_since(acct)
+        self.org.hidden.clear()
+        self.week(NEXT_WEEK)
+        self.assertEqual(self.statuses(), {"Harbor": "still open since 2026-12-14"})
+
+    def test_it_is_dropped_after_30_days(self):
+        acct = self.account("Harbor", self.ana)
+        self.hidden_since(acct)
+        self.week(LAST_WEEK + dt.timedelta(30))
+        self.assertEqual(len(self.change.unsure), 1)
+        self.week(LAST_WEEK + dt.timedelta(31))
+        self.assertEqual((self.change.unsure, self.fixed()), ([], {}))
+
+    def test_a_failed_read_leaves_the_last_run_as_it_was(self):
+        self.account("Harbor", self.ana)
+        self.week(LAST_WEEK)
+        with open(self.file) as f:
+            before = f.read()
+        self.fake.page_size = 1
+        self.account("Copper", self.ana)
+        for status, body in ((503, "busy"), (200, {"totalSize": 5, "done": True, "records": []})):
+            self.fake.answer_next("GET", status, body)
+            with self.assertRaises(salesforce.Problem):
+                self.week()
+        with open(self.file) as f:
+            self.assertEqual(f.read(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
