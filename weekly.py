@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 import files
 from jobs import by_id, day
-from salesforce import kind_of
+from salesforce import Problem, kind_of
 
 TOOL = "weekly-crm-cleanup-list"
 
@@ -58,8 +58,24 @@ def load(path, org, today):
     """The items of the last run, or None if there was none."""
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)["items"]
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if data["tool"] != TOOL:
+            raise ValueError
+        for key, item in data["items"].items():
+            job, rid = key.split(":")
+            day(item["since"]), day(item["seen"]), item["name"]
+            if job not in ("owner", "stale", "twin") or not kind_of(rid) or job == "twin" and not kind_of(item["other"]):
+                raise ValueError
+        theirs, date, items = data["org"], day(data["date"]), data["items"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Problem(f"{path} is damaged or isn't a last run made by this tool. Move it away to start over.") from None
+    if theirs != org:
+        raise Problem(f"{path} is from another Salesforce org. Use another folder for this one.")
+    if date > today:
+        raise Problem(f"The last run was on {date}, which is after {today}. Check the date, or use another folder.")
+    return items
 
 
 def save(path, org, today, change):
