@@ -315,8 +315,8 @@ def send(sf, log, entry, record, owner, refused):
                 return True
         except Problem:
             pass
-        raise Unknown(f"{str(e).rstrip('.')}. The write may or may not have happened, and may still finish. Wait a few minutes and run the same "
-                      f"command again. It looks before it writes. {log.keep()}") from None
+        raise Unknown(f"{str(e).rstrip('.')}. The write may or may not have happened, and may still finish. Wait until "
+                      f"{log.free_at(entry):%H:%M} and run the same command again. It looks before it writes. {log.keep()}") from None
 
 
 def save_done(log, entry, **fields):

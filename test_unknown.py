@@ -73,8 +73,9 @@ class NoClearAnswerTests(UnknownCase):
         self.fake.hold_next("PATCH")
         self.apply("--write")
         self.assertEqual((self.code, len(self.fake.writes), self.states()), (1, 0, ["writing"]))
+        until = (dt.datetime.fromisoformat(self.log()[-1]["at"]).astimezone() + dt.timedelta(minutes=10)).strftime("%H:%M")
         for words in (f"Line 2, deal {self.deal_id}: UNKNOWN. ", "The write may or may not have happened, and may still finish.",
-                      "Wait a few minutes and run the same command again. It looks before it writes.", "1 row was not tried", "1 unknown"):
+                      f"Wait until {until} and run the same command again. It looks before it writes.", "1 row was not tried", "1 unknown"):
             self.assertIn(words, self.out)
 
     def test_running_again_too_soon_writes_nothing(self):
