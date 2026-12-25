@@ -2,7 +2,9 @@
 import csv
 import os
 import unittest
+from unittest import mock
 
+import files
 from crm_case import CrmCase
 
 
@@ -328,6 +330,18 @@ class EarlierFilesTests(ReportCase):
                     with open(old, "rb") as f:
                         self.assertEqual(f.read(), text)
                     os.unlink(old)
+
+    def test_a_file_saved_right_after_the_tool_wrote_it_is_kept_next_time(self):
+        self.account("Harbor", self.ana)
+        real = files.save
+
+        def save(path, text, *how):
+            real(path, text, *how)
+            if path.endswith("owner_plan.csv"):
+                real(path, text.replace("Ana Ortiz", "Ana, ask Bo"), *how)
+        with mock.patch.object(files, "save", save):
+            self.list()
+        self.assertIn(self.kept("owner_plan.csv"), self.list())
 
     def test_a_file_that_came_or_went_while_the_list_was_made(self):
         self.account("Harbor", self.ana)

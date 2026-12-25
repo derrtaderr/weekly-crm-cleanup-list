@@ -50,15 +50,14 @@ def cmd_list(args):
     # Everything has been read. Files change only from here on.
     os.makedirs(args.out, exist_ok=True)
     print("\n".join([f"Cleanup list for {clean(me['org_name'])}, {args.today}", *report.summary(crm, change), ""]))
-    wrote = (last or {}).get("wrote", {})
+    before, wrote = (last or {}).get("wrote", {}), {}
     files.save(out["list.md"], report.markdown(crm, change, stays, me["org_name"]))
     for name, rows in (("left_behind.csv", report.left_rows(crm, stays)),
                        ("owner_plan.csv", report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))):
-        if changed(out[name], CSVS[name], wrote.get(name)):  # looked at only now, because someone may have saved it while we were reading
-            why = f"Your last {name} was changed by hand" if name in wrote else f"There is no telling whether your last {name} was changed by hand"
+        if changed(out[name], CSVS[name], before.get(name)):  # looked at only now, because someone may have saved it while we were reading
+            why = f"Your last {name} was changed by hand" if name in before else f"There is no telling whether your last {name} was changed by hand"
             print(f"{why}, so it's kept as {keep_aside(out[name])}.")
-        files.save_csv(out[name], CSVS[name], rows)
-    wrote = {name: files.digest(files.read_csv(out[name], columns, "")) for name, columns in CSVS.items()}
+        wrote[name] = files.save_csv(out[name], CSVS[name], rows)
     weekly.save(out["last_run.json"], me["org"], args.today, change, wrote)
     print(f"Read {out['list.md']}")
     if crm.handovers():
