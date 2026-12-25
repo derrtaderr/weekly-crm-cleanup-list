@@ -209,5 +209,63 @@ class PlainErrorTests(CrmCase):
         self.assertNotRegex(text, "[\x00-\x1f\u202e]")
 
 
+class ConnectionTests(CrmCase):
+    def query(self):
+        with self.assertRaises(sf.Problem) as c:
+            sf.connect().query("SELECT Id FROM Account")
+        self.error = c.exception
+        return str(c.exception)
+
+    def test_nothing_listening(self):
+        self.fake.close()
+        said = self.query()
+        self.assertIn("reach", said)
+        self.assertNotIn(self.fake.url.split("/")[-1], said)
+
+    def test_a_slow_answer_is_given_up_on(self):
+        self.fake.delay = 0.3
+        with mock.patch.object(sf, "TIMEOUT", 0.05):
+            self.assertIn("in time", self.query())
+        self.assertTrue(self.error.unsure)
+
+    def test_a_line_that_goes_dead_or_an_answer_cut_off(self):
+        self.fake.drop_next("GET")
+        self.query()
+        self.assertTrue(self.error.unsure)
+        for status in (200, 400, 500):
+            self.fake.break_after("GET", status, "[{", cut=True)
+            self.query()
+            self.assertTrue(self.error.unsure, status)
+
+    def test_a_redirect_is_not_followed_so_the_token_stays_put(self):
+        self.fake.answer_next("GET", 302, "", {"Location": self.fake.url + "/elsewhere"})
+        self.assertIn("SF_INSTANCE_URL", self.query())
+        self.assertEqual((self.fake.hits, self.error.stop), (1, True))
+
+    def test_an_error_never_shows_the_address_of_your_org(self):
+        reason = OSError("certificate is not valid for 'acme-secret.my.salesforce.com'")
+        with mock.patch.dict(os.environ, {"SF_INSTANCE_URL": "https://Acme-secret.my.salesforce.com"}):
+            with mock.patch("http.client.HTTPSConnection.connect", side_effect=reason):
+                said = self.query()
+        self.assertIn("certificate is not valid", said)
+        self.assertNotIn("secret", said)
+
+
+class ProxyTests(CrmCase):
+    PROXY = {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9", "no_proxy": ""}
+
+    def test_this_machine_is_never_reached_through_a_proxy(self):
+        self.org.add("Account", Name="A")
+        for url in (self.fake.url, self.fake.url.replace("127.0.0.1", "localhost")):
+            with self.subTest(url=url), mock.patch.dict(os.environ, {**self.PROXY, "SF_INSTANCE_URL": url}):
+                self.assertEqual(len(sf.connect().query("SELECT Id FROM Account")), 1)
+
+    def test_your_real_salesforce_still_uses_it(self):
+        with mock.patch.dict(os.environ, {**self.PROXY, "SF_INSTANCE_URL": "https://x.my.salesforce.com"}):
+            with self.assertRaises(sf.Problem) as c:
+                sf.connect().query("SELECT Id FROM Account")
+        self.assertIn("refused", str(c.exception))  # by the proxy on port 9, so nothing left this machine
+
+
 if __name__ == "__main__":
     unittest.main()
