@@ -226,11 +226,11 @@ class Crm:
         for a in sorted(self.accounts.values(), key=lambda a: (a["CreatedDate"], a["Id"])):
             domain, name = site(a["Website"]), name_key(a["Name"])
             same_site, same_name = at_site.setdefault(domain, []), named.setdefault(name, [])
-            other = next((o for o in same_site if domain and not self._family(a, o)), None)
+            other = next((o for o in same_site if not self._family(a, o)), None) if domain else None
             if other:
                 found.append(Twin(a, other, "likely", f"Same website domain ({domain})."))
             else:
-                other = next((o for o in same_name if name and not self._clash(domain, site(o["Website"])) and not self._family(a, o)), None)
+                other = next((o for o in same_name if not self._clash(domain, site(o["Website"])) and not self._family(a, o)), None) if name else None
                 if other:
                     found.append(Twin(a, other, "possible", "Same name, and their websites don't say they are two companies."))
             same_site.append(a)
