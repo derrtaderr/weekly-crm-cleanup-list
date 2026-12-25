@@ -3,6 +3,7 @@ import contextlib
 import csv
 import datetime as dt
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -92,3 +93,12 @@ class CrmCase(unittest.TestCase):
 
     def owner(self, rid):
         return self.org.get(salesforce.kind_of(rid), rid)["OwnerId"]
+
+    def write(self):
+        """Look at the dry run, then write."""
+        self.apply()
+        return self.apply("--write")
+
+    def log(self):
+        with open(self.path("c/undo.jsonl"), encoding="utf-8") as f:
+            return [json.loads(line) for line in f]

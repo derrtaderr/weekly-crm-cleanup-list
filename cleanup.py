@@ -147,7 +147,7 @@ def cmd_apply(args):
     if not approved:
         print("No rows are approved, so there is nothing to do.")
         return 0
-    return dry_run(sf, approved)
+    return write_rows(sf, approved) if args.write else dry_run(sf, approved)
 
 
 def place(line, row):
@@ -194,6 +194,37 @@ def dry_run(sf, approved):
     return 1 if count["skipped"] or count["not possible"] else 0
 
 
+KINDS = ("moved", "already done", "skipped", "not done")
+
+
+def write_rows(sf, approved):
+    count = Counter()
+    for i, (line, row) in enumerate(approved):
+        stop = False
+        try:
+            once(approved, row)
+            move = Move(sf, row)
+            if move.done:
+                kind, words = "already done", f"{move}."
+            else:
+                sf.set_owner(move.kind, move.id, move.new["Id"])
+                kind, words = "moved", f"{move}. Moved and checked."
+        except Skip as e:
+            kind, words = "skipped", f"{place(line, row)}: SKIPPED. {e}"
+        except Problem as e:
+            kind, words, stop = "not done", f"{place(line, row)}: NOT DONE. {e}", e.stop
+        count[kind] += 1
+        print(words)
+        if stop:
+            left = len(approved) - i - 1
+            print(f"Stopped here. {report.count(left, 'row')} {'was' if left == 1 else 'were'} not tried.")
+            break
+    print(f"\n{tally(count, KINDS)}")
+    if count["moved"]:
+        print("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.")
+    return 1 if set(count) - {"moved", "already done"} else 0
+
+
 # --- command line --------------------------------------------------------------------------------------------
 
 def parser():
@@ -205,6 +236,7 @@ def parser():
     c.set_defaults(run=cmd_list)
     c = sub.add_parser("apply", help="show what the rows you approved would change. With --write, change it")
     c.add_argument("plan", metavar="PLAN.csv")
+    c.add_argument("--write", action="store_true", help="change the owners in Salesforce")
     c.set_defaults(run=cmd_apply)
     return p
 

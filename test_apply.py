@@ -173,5 +173,51 @@ class PlanFileTests(ApplyCase):
         self.refused("owner_plan.csv")
 
 
+class WriteTests(ApplyCase):
+    def test_approved_rows_and_only_those_change_owner_and_nothing_else_moves(self):
+        person = self.org.add("Contact", Name="Dee", OwnerId=self.ana)
+        self.approve("Renewal")
+        said = self.write()
+        self.assertEqual((self.code, self.fake.writes), (0, [("Opportunity", self.deal_id, {"OwnerId": self.bo})]), said)
+        self.assertEqual((self.owner(self.deal_id), self.owner(self.acct), self.org.get("Contact", person)["OwnerId"]), (self.bo, self.ana, self.ana))
+        self.assertIn(f"Renewal ({self.deal_id}): Ana Ortiz -> Bo Diaz. Moved and checked.\n", said)
+        self.assertIn("1 moved.\n", said)
+        self.assertIn("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.", said)
+
+    def test_a_second_run_writes_nothing(self):
+        self.approve()
+        self.write()
+        self.apply("--write")
+        self.assertEqual((self.code, self.fake.writes), (0, []))
+        self.assertIn("0 moved, 2 already done.", self.out)
+        self.assertNotIn("left_behind", self.out)
+
+    def test_one_bad_row_does_not_stop_the_next(self):
+        self.approve()
+        self.fake.answer_next("PATCH", 400, [{"errorCode": "FIELD_CUSTOM_VALIDATION_EXCEPTION", "message": "Pick a region", "fields": []}])
+        self.write()
+        self.assertEqual((self.code, self.owner(self.deal_id), self.owner(self.acct)), (1, self.ana, self.mia))
+        self.assertIn(f"Line 2, deal {self.deal_id}: NOT DONE. A validation rule in your org blocked this: Pick a region", self.out)
+        self.assertIn("1 moved, 1 not done.", self.out)
+        self.apply("--write")
+        self.assertEqual((self.code, self.owner(self.deal_id)), (0, self.bo), "a second run picks up the one that failed")
+
+    def test_an_expired_token_stops_the_run_and_says_what_was_left(self):
+        self.approve()
+        self.fake.answer_next("PATCH", 401, [{"errorCode": "INVALID_SESSION_ID", "message": ""}])
+        self.write()
+        self.assertEqual((self.code, self.owner(self.acct)), (1, self.ana))
+        self.assertIn("SF_ACCESS_TOKEN", self.out)
+        self.assertIn("Stopped here. 1 row was not tried.", self.out)
+
+    def test_a_record_that_changed_is_skipped_and_the_rest_goes_on(self):
+        self.approve()
+        self.apply()
+        self.org.get("Opportunity", self.deal_id)["OwnerId"] = self.user("Cy")
+        self.apply("--write")
+        self.assertEqual((self.code, self.owner(self.acct), len(self.fake.writes)), (1, self.mia, 1))
+        self.assertIn("1 moved, 1 skipped.", self.out)
+
+
 if __name__ == "__main__":
     unittest.main()
