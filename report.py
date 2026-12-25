@@ -81,8 +81,14 @@ def summary(crm, change):
     handovers, twins = crm.handovers(), Counter(t.how for t in crm.twins())
     kinds, who = Counter(h.kind for h in handovers), len({h.person["Id"] for h in handovers})
     return [f"People who left: {who} {'person' if who == 1 else 'people'} with {count(kinds['Opportunity'], 'open deal')} and "
-            f"{count(kinds['Account'], 'account')}", f"Stale deals: {sum(not s.owner_left for s in crm.stale())}",
+            f"{count(kinds['Account'], 'account')}", *not_checked(crm), f"Stale deals: {sum(not s.owner_left for s in crm.stale())}",
             f"Duplicate accounts: {twins['likely']} likely, {twins['possible']} possible", since(crm, change)]
+
+
+def not_checked(crm):
+    hidden = len(crm.hidden_owner())
+    if hidden:
+        yield f"Not checked: {count(hidden, 'record')}, because you can't see who owns {'it' if hidden == 1 else 'them'}"
 
 
 def markdown(crm, change, stays, org_name):
@@ -97,15 +103,15 @@ def markdown(crm, change, stays, org_name):
     if change.unsure:
         out += ["## Can't tell", "These were on the last list. Their records were deleted for good, or your Salesforce user can't see them or their "
                 "owner any more, so they aren't called fixed.", "\n".join(f"- **{md(name)}** ({rid})" for rid, name in unseen(change))]
-    hidden = len(crm.hidden_owner())
-    if hidden:
-        out += ["## Owners you can't see", f"{count(hidden, 'record')} {'has' if hidden == 1 else 'have'} an owner your Salesforce user can't see. "
-                f"If that person left, {'it is' if hidden == 1 else 'they are'}n't on this list."]
     return "\n\n".join(out) + "\n"
 
 
 def people(crm, stays, tag):
     handovers, late = crm.handovers(), {s.row["Id"]: s.days for s in crm.stale()}
+    hidden = len(crm.hidden_owner())
+    if hidden:
+        yield (f"**{count(hidden, 'record')} couldn't be checked.** Your Salesforce user can't see who owns {'it' if hidden == 1 else 'them'}, so there "
+               "is no telling whether that person left.")
     if handovers:
         yield "To move any of these, type yes next to them in owner_plan.csv. Then run apply."
     for _, records in groupby(handovers, key=lambda h: h.person["Id"]):
@@ -116,7 +122,7 @@ def people(crm, stays, tag):
         yield f"Moving these normally can't be undone. {md(who['Name'])}{OFF}"
         yield behind(who, stays[who["Id"]])
     if not handovers:
-        yield "Nothing here."
+        yield "Nothing found in what could be checked." if hidden else "Nothing here."
 
 
 def handover(h, days):
