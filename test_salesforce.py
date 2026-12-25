@@ -267,5 +267,33 @@ class ProxyTests(CrmCase):
         self.assertIn("refused", str(c.exception))  # by the proxy on port 9, so nothing left this machine
 
 
+class WhoTests(CrmCase):
+    def problem(self):
+        with self.assertRaises(sf.Problem) as c:
+            sf.connect().whoami()
+        return c.exception
+
+    def test_says_which_org_and_user_the_token_belongs_to(self):
+        self.org.name = "R&D <won>"
+        self.assertEqual(sf.connect().whoami(), {"org": self.org.id, "org_name": "R&D <won>", "user": self.org.user_id})
+
+    def test_the_token_is_sent_once_in_the_place_that_was_tested(self):
+        sf.connect().whoami()
+        self.assertIsNone(self.fake.last_headers["Authorization"])
+
+    def test_a_fault_is_the_same_plain_line(self):
+        with mock.patch.dict(os.environ, {"SF_ACCESS_TOKEN": "old"}):
+            e = self.problem()
+        self.assertIn("SF_ACCESS_TOKEN", str(e))
+        self.assertTrue(e.stop)
+
+    def test_an_answer_that_is_not_one(self):
+        half = "<e><getUserInfoResponse><result><userId>x</userId></result></getUserInfoResponse></e>"
+        for body in ("<html>Log in", "", "<a/>", half):
+            with self.subTest(body=body):
+                self.fake.answer_next("SOAP", 200, body)
+                self.assertIn("isn't an answer", str(self.problem()))
+
+
 if __name__ == "__main__":
     unittest.main()

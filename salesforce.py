@@ -12,6 +12,8 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 API = "68.0"
 TIMEOUT = 60  # seconds to wait for one answer
@@ -78,7 +80,8 @@ class Salesforce:
 
     def _send(self, method, path, body=None, headers=None):
         req = urllib.request.Request(self.url + path, data=body, method=method, headers=headers or {})
-        req.add_header("Authorization", f"Bearer {self._token}")
+        if not path.startswith("/services/Soap/"):  # SOAP carries the token in its body
+            req.add_header("Authorization", f"Bearer {self._token}")
         try:
             with self._open(req, timeout=TIMEOUT) as r:
                 return r.read()
@@ -96,6 +99,21 @@ class Salesforce:
                 raise Problem("Salesforce didn't answer in time.", unsure=True) from None
             why = re.sub(re.escape(self._host), "that address", str(getattr(e, "reason", None) or e), flags=re.I)
             raise Problem(f"Couldn't reach Salesforce: {why.rstrip('.')}. Check your connection and SF_INSTANCE_URL.", unsure=True) from None
+
+    def whoami(self):
+        """The org and the user this token belongs to. SOAP has one call for both."""
+        body = ('<?xml version="1.0" encoding="UTF-8"?><env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" '
+                f'xmlns="urn:partner.soap.sforce.com"><env:Header><SessionHeader><sessionId>{escape(self._token)}</sessionId>'
+                "</SessionHeader></env:Header><env:Body><getUserInfo/></env:Body></env:Envelope>")
+        root = tree(self._send("POST", f"/services/Soap/u/{API}", body.encode(),
+                               {"Content-Type": "text/xml; charset=UTF-8", "SOAPAction": "getUserInfo"}))
+        r = root.find(".//getUserInfoResponse/result") if root is not None else None
+        if r is None:
+            raise not_an_answer()
+        org, user = full_id(r.findtext("organizationId"), "Organization"), full_id(r.findtext("userId"), "User")
+        if not org or not user:
+            raise not_an_answer()
+        return {"org": org, "org_name": r.findtext("organizationName") or "", "user": user}
 
     def query(self, soql, deleted=False):
         """Every row of a query, across all its pages. With `deleted`, also records in the recycle bin."""
@@ -128,6 +146,10 @@ def refusal(status, body):
     """The plain line for an error answer, marked unsure unless it proves nothing was written."""
     if 300 <= status < 400:
         return Problem("Salesforce sent this request to another address. Check SF_INSTANCE_URL.", stop=True)
+    fault = tree(body)
+    if fault is not None and fault.findtext(".//faultcode"):
+        code = fault.findtext(".//faultcode").split(":")[-1]
+        return explain(code, (fault.findtext(".//faultstring") or "").replace(f"{code}: ", "", 1))
     try:
         first = json.loads(body)[0]
         problem = explain(first["errorCode"], first.get("message") or "")
@@ -163,6 +185,17 @@ def parsed(body):
     if not isinstance(answer, dict):
         raise not_an_answer()
     return answer
+
+
+def tree(body):
+    """Parsed XML without namespaces, or None if it isn't XML."""
+    try:
+        root = ET.fromstring(body)
+    except (ET.ParseError, ValueError):
+        return None
+    for el in root.iter():
+        el.tag = el.tag.split("}")[-1]
+    return root
 
 
 def not_an_answer():
