@@ -87,6 +87,10 @@ class Skip(Problem):
     """The record isn't what the person approved any more, so it's left alone."""
 
 
+class Held(Problem):
+    """An earlier write to this record was never settled. The other rows can go on."""
+
+
 def same_text(a, b):
     """Whether two names are the same, however a spreadsheet or a person typed them."""
     def plain(text):
@@ -168,10 +172,11 @@ def cmd_apply(args):
             raise Problem("No dry run has shown exactly these approved rows yet. Run apply without --write first and read it.")
         log = undo_record.UndoLog(args.undo_file or os.path.join(os.path.dirname(args.plan), "undo.jsonl"), me["org"])
         try:
-            if log.settle(sf, me["user"]):
+            waiting, held = log.settle(sf)
+            if waiting:
                 print("Nothing was written.")
                 return 1
-            return write_rows(sf, log, me["user"], approved, shown) or int(log.damaged > 0)
+            return write_rows(sf, log, me["user"], approved, shown, held) or int(log.damaged > 0)
         finally:
             log.close()
     code, moves = dry_run(sf, approved)
@@ -320,12 +325,14 @@ def move_row(sf, log, move, **who):
     return "moved", "Moved and checked."
 
 
-def write_rows(sf, log, user, approved, shown):
+def write_rows(sf, log, user, approved, shown, held):
     count = Counter()
     for i, (line, row) in enumerate(approved):
         stop = False
         try:
             once(approved, row)
+            if row["record_id"] in held:
+                raise Held("An earlier write to it was never settled, so it's left alone.")
             move = Move(sf, row)
             if move.done:
                 kind, words = "already done", f"{move}."
@@ -336,6 +343,8 @@ def write_rows(sf, log, user, approved, shown):
                 words = f"{move}. {words}" if kind in ("moved", "found") else f"{place(line, row)}: {words}"
         except Skip as e:
             kind, words = "skipped", f"{place(line, row)}: SKIPPED. {e}"
+        except Held as e:
+            kind, words = "unknown", f"{place(line, row)}: UNKNOWN. {e}"
         except Unknown as e:
             kind, words, stop = "unknown", f"{place(line, row)}: UNKNOWN. {e}", True
         except Problem as e:
@@ -383,14 +392,13 @@ def cmd_undo(args):
     if not os.path.exists(args.file):
         raise Problem(f"There is no file {args.file}")
     sf = salesforce.connect()
-    me = sf.whoami()
-    log = undo_record.UndoLog(args.file, me["org"])
+    log = undo_record.UndoLog(args.file, sf.whoami()["org"])
     try:
-        unknown = log.settle(sf, me["user"])
-        if unknown and args.write:
+        waiting, held = log.settle(sf)
+        if waiting and args.write:
             print("Nothing was written.")
             return 1
-        return undo_rows(sf, log, chosen(log, args), args) or int(unknown or log.damaged > 0)
+        return undo_rows(sf, log, chosen(log, args), args) or int(waiting or bool(held) or log.damaged > 0)
     finally:
         log.close()
 
