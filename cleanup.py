@@ -133,8 +133,7 @@ def new_owner(sf, text):
     if len(active) > 1:
         raise Problem(f"new_owner matches {len(active)} active people. Use an email or a user id.")
     if not active:
-        raise Problem("new_owner isn't an active person. The login is off, or it belongs to a system or a partner." if found else
-                      "new_owner matches nobody your Salesforce user can see.")
+        raise Problem(f"new_owner is {jobs.why_not(found[0])}." if found else "new_owner matches nobody your Salesforce user can see.")
     # Chosen by hand, so show which person with this name it is.
     return {**active[0], "shown": active[0]["Name"] if named else f"{active[0]['Name']}, {active[0]['Email'] or active[0]['Username']}"}
 
@@ -162,7 +161,8 @@ class Move:
         if not old:
             raise Skip("You can't see who owns it now, so there is no telling whether they left.")
         if not jobs.left(old[0]):
-            raise Skip("The person it belongs to can log in again.")
+            raise Skip("The person it belongs to can log in again." if old[0]["UserType"] == "Standard" else
+                       "It belongs to a system, partner or customer login now, not to a person who left.")
         self.old = old[0]
 
     def ids(self):
