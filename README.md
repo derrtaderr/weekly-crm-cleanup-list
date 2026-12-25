@@ -156,7 +156,7 @@ Use this if you also want a suggested owner with a reason, a check just before e
 - A new owner can change who sees a record. Salesforce says that manual sharing and account teams may be removed when the owner changes. That wasn't tested here.
 - If accounts stand for people and not companies, two people with one name can show up as possible duplicates.
 - A spreadsheet can turn a deal named "Mar 2026" into a date. The row is then skipped, because the name no longer matches. Type the `yes` in a text editor instead.
-- The dry run makes about 3 requests to Salesforce for each approved row, and `--write` up to 7. Your org has a daily limit, so approve a few hundred rows at a time, not thousands.
+- The dry run makes 4 requests to Salesforce for each approved row. `--write` makes 7 for a deal and 9 for an account. A new owner typed as a name or an email takes 2 more. Your org has a daily limit, so approve a few hundred rows at a time, not thousands.
 - On Windows nothing stops two runs at the same time. Run one at a time.
 
 ## Tests
