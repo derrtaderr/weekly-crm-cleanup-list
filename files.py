@@ -16,10 +16,16 @@ class WrongFile(Problem):
     """A file that wasn't made by this tool."""
 
 
+FORMULA = "=+@\uff1d\uff0b\uff0d\uff20-"  # what a formula can start with
+
+
 def safe_cell(value):
-    """A CSV cell a spreadsheet will show as text, never run as a formula."""
-    text = "" if value is None else str(value)
-    if text.strip()[:1] in tuple("=+-@\uff1d\uff0b\uff0d\uff20") and not re.fullmatch(r"[+-]?\d+(\.\d+)?", text):
+    """A CSV cell a spreadsheet will show as text, never run as a formula.
+
+    One that splits on ; or a tab takes no notice of our quotes, so what comes after those is made safe too. Doing it twice changes nothing.
+    """
+    text = re.sub(rf'([;\t\r\n])(?=[\s"]*[{FORMULA}])', r"\1'", "" if value is None else str(value))
+    if text.strip()[:1] in tuple(FORMULA) and not re.fullmatch(r"[+-]?\d+(\.\d+)?", text):
         return "'" + text
     return text
 
@@ -48,7 +54,7 @@ def save_csv(path, header, rows):
 
 
 def quoted(cell):
-    """A cell in quotes if it holds anything a spreadsheet may split on. In much of Europe that is a semicolon."""
+    """A cell in quotes if it holds anything a spreadsheet may split on."""
     return '"' + cell.replace('"', '""') + '"' if re.search('[",;\t\r\n]', cell) else cell
 
 
