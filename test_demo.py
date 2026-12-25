@@ -1,6 +1,8 @@
 """The made-up company has a known answer, the demo tells the truth, and the README's examples come from it."""
 import datetime as dt
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -9,6 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import cleanup
 import fake_salesforce
 import jobs
 import salesforce
@@ -113,6 +116,46 @@ class DemoTests(unittest.TestCase):
         for words in ("**Quarry seats** (006000001000023AAA), 59 days past its close date (2026-10-30). No activity in 30 days. Is this still alive? "
                       "*Still open since 2026-12-21.*", "*New.*", "## Fixed since the last run"):
             self.assertIn(words, text)
+
+
+    # The README's examples come from the demo, so they are checked against it.
+
+    def readme(self):
+        with open(os.path.join(HERE, "README.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def blocks(self, kind):
+        return re.findall(rf"```{kind}\n(.*?)```", self.readme(), re.S)
+
+    def test_the_readme_shows_what_the_demo_prints(self):
+        shown = self.blocks("text")
+        self.assertTrue(shown)
+        for block in shown:
+            self.in_order(*(line + "\n" for line in block.splitlines() if line and line != "..."))
+
+    def test_the_readme_shows_the_list_the_demo_writes(self):
+        with open(os.path.join(self.dir, "demo-out/list.md"), encoding="utf-8") as f:
+            real = f.read().splitlines()
+        (block,) = self.blocks("markdown")
+        for line in block.splitlines():
+            self.assertIn(line, real)
+
+    def test_the_readme_commands_work_and_name_every_option(self):
+        text = self.readme()
+        commands = [shlex.split(line, comments=True)[2:] for block in self.blocks("bash") for line in block.splitlines()
+                    if line.startswith("python3 cleanup.py")]
+        self.assertEqual({c[0] for c in commands}, {"list", "apply", "undo"})
+        for c in commands:
+            cleanup.parser().parse_args(c)  # exits if it can't be read
+        (subs,) = [a for a in cleanup.parser()._actions if a.dest == "command"]
+        for name, sub in subs.choices.items():
+            for option in sub._option_string_actions:
+                if option not in ("-h", "--help"):
+                    self.assertIn(f"`{option}", text, f"{name} {option} isn't in the README")
+
+    def test_the_readme_is_plain_and_private(self):
+        for bad in ("\u2014", "\u2013", "/Users/", "/home/", "demo-token"):
+            self.assertNotIn(bad, self.readme())
 
 
 class PracticeServerTests(unittest.TestCase):
