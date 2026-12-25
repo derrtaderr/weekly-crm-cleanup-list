@@ -43,7 +43,7 @@ Mistakes that were found there and that the tests here guard against:
 
 ## What Salesforce does
 
-Measured on a developer org on 2026-12-24, REST, API 68.0:
+Measured on a developer org on 2026-12-24, REST, API 68.0. The tool at commit 627fc83 passed all 41 checks there:
 
 - Changing an account's owner moves only the account. Its contacts, open and won deals and open tasks stay with the old
   owner. The Salesforce screen may behave differently. That was not tested.
@@ -56,9 +56,13 @@ Measured on a developer org on 2026-12-24, REST, API 68.0:
 - `PATCH` of an owner on an account and a deal was accepted, and the tool read the new owner back.
 - With the old owner's login on again, `undo` gave the record back.
 - `/queryAll` returns a deleted account with `IsDeleted = true`, and a merged one with `IsDeleted = true` and its `MasterRecordId`.
+  Deleted deals, deleted accounts and merged accounts all keep their `OwnerId` there.
 - `totalSize` counts the rows of all pages: it was 271 with a first page of 200.
 - `LastActivityDate` is null when nothing was ever logged.
-- `UserLogin.IsFrozen` can be read by an admin. A frozen user still has `IsActive = true`. Some users have no `UserLogin` row.
+- `UserLogin.IsFrozen` can be read by an admin. A frozen user still has `IsActive = true`. Some users have no `UserLogin` row:
+  there, 7 of 8 had one.
+- A frozen account owner and a frozen manager were not suggested, and a frozen owner typed into the plan was refused in the dry run.
+  Freezing someone after the dry run stopped the write.
 
 **Assumed, not measured.** The stand-in is built on these, and they need a check on a live org:
 
@@ -67,8 +71,9 @@ Measured on a developer org on 2026-12-24, REST, API 68.0:
 | With the org setting and the "Update Records with Inactive Owners" permission on, a record can be given back to a user whose login is off | `undo` |
 | A user who may not read `UserLogin` gets a permission error or no rows | who is suggested |
 | A user with few permissions gets an error or fewer rows, never a wrong value | every read |
-| A merged or deleted record keeps its `OwnerId` in `/queryAll` | settling an unfinished write |
 | Manual sharing and account teams may be removed when the owner changes | the README names it as a limit |
+
+Two active people with one name were tested only on the stand-in.
 
 ## Decisions
 
@@ -78,8 +83,9 @@ are not handed over in this version.
 
 **Who can be given a record.** An active Standard user whose login isn't frozen. Admins often freeze a login some time before they
 switch it off. This holds for every suggestion and for a name typed into the plan. A user with no `UserLogin` row is not
-known to be frozen. If this user may not read `UserLogin`, or gets no rows, the list and the dry run say that frozen logins couldn't be
-checked. Any other failure of that read stops the run.
+known to be frozen. That is normal, and so is a user of this tool who may not read `UserLogin` at all. Either way the tool names the people whose
+login it couldn't check, but only where it matters: the suggested owners, the owners who made a record count as fixed, and the new owners in a
+dry run. Any other failure of that read stops the run.
 
 **2. Suggested owner of a deal.** The account's owner, if that is an active Standard user. If not, the first active Standard
 user up the manager chain of the person who left. If there is none, blank.
@@ -108,7 +114,7 @@ not six pairs.
 **6. New, still open, fixed.** The last run is kept in `last_run.json`. An item that is gone from the list is called
 fixed only when its record was read and no longer has the problem, or Salesforce says it was deleted. A record of someone who left
 is fixed when a person who can be given records owns it. If it went to another login, or can't be read, the item goes under "can't tell"
-with the reason and is kept for 30 days. If any read fails or comes up short, the run stops, and no file is
+with the reason and is kept for 30 days. The list that drops it names it one last time. If any read fails or comes up short, the run stops, and no file is
 changed.
 
 A problem is tracked even when it shows in another place. If the owner of a stale deal leaves, the deal moves to job 1,
@@ -118,7 +124,8 @@ and its past close date isn't called fixed.
 choose someone else, replace the cell with a name, an email, a username or a user id. Only the word `yes` in `approve` counts.
 
 `list` replaces last week's plan and `left_behind.csv`. `last_run.json` holds a digest of what the tool wrote in them. If a file holds anything
-else, or there is no digest, it is kept under a new name first. `list` accepts every form of the plan that `apply` accepts.
+else, or there is no digest, it is kept under a new name first. The files are looked at before the first read, to refuse a
+folder that isn't ours, and again right before each is replaced, so a plan saved while `list` runs is kept too. `list` accepts every form of the plan that `apply` accepts.
 
 **8. Apply.** Without `--write`, it checks every approved row against Salesforce and shows what it would do. The dry run saves the moves it
 showed: record, old owner and new owner, by id. `--write` works only on the same approved rows, and makes only those moves. A row that was
@@ -154,7 +161,9 @@ old owner stays in the undo record, so it can be tried again once the login is o
 **11. Errors.** One plain line. No people's or company names, no user ids, no token and no org address, because people paste errors into tickets. A
 row is named by its line in the plan and its record id. Text from a validation rule is shown as the org wrote it.
 
-**12. Safety of the text.** CSV cells that a spreadsheet would run as a formula get a leading apostrophe. Control
+**12. Safety of the text.** CSV cells that a spreadsheet would run as a formula get a leading apostrophe. A spreadsheet that splits on
+semicolons or tabs ignores the quotes of our comma file, so one name can become several cells. So the same apostrophe also goes after every
+semicolon, tab and line break in a cell that a formula follows. `apply` compares names with these apostrophes in mind. Control
 characters are removed. Links and HTML in CRM text don't work in `list.md`. Text and ids in queries are escaped or checked.
 The token goes only to `SF_INSTANCE_URL`, only over https, and redirects are refused.
 
@@ -187,6 +196,9 @@ The token goes only to `SF_INSTANCE_URL`, only over https, and redirects are ref
   Salesforce does this.
 - The website `www.com` is read as `com`.
 - There is no list of logins to leave out, so an integration with an ordinary login has to be spotted by a person.
+
+- A write that was never settled, on a record that was then deleted for good, prints `UNKNOWN` on every later run, and `undo` ends with exit
+  code 1 each time. Ending that needs a new state or a command to close it by hand.
 
 ## Checks
 
