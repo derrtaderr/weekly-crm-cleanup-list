@@ -1,11 +1,22 @@
 """What is wrong in the CRM: records of people who left, stale deals, likely duplicate accounts. Reads only."""
 import datetime as dt
+import re
+import urllib.parse
 from dataclasses import dataclass
 
 DEAL = ["Name", "AccountId", "OwnerId", "StageName", "Amount", "CloseDate", "LastActivityDate", "CreatedDate"]
 ACCOUNT = ["Name", "Website", "ParentId", "OwnerId", "LastActivityDate", "CreatedDate"]
 RECENT = 30  # days
 USER = ["Name", "IsActive", "UserType", "ManagerId"]
+
+# Websites many companies share. One of these on an account says nothing about which company it is.
+SHARED_SITES = {
+    "linkedin.com", "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "tiktok.com", "crunchbase.com", "yelp.com",
+    "google.com", "goo.gl", "bit.ly", "linktr.ee", "medium.com", "github.com", "github.io", "gitlab.io", "notion.site", "notion.so",
+    "wixsite.com", "wix.com", "squarespace.com", "wordpress.com", "blogspot.com", "weebly.com", "webflow.io", "godaddysites.com",
+    "myshopify.com", "shopify.com", "etsy.com", "amazon.com", "ebay.com", "carrd.co", "framer.website", "netlify.app", "vercel.app",
+    "herokuapp.com", "business.site", "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "example.com",
+}
 
 
 @dataclass
@@ -26,6 +37,29 @@ class Stale:
     days: int  # since the close date
     question: str
     owner_left: bool  # shown with the person who left, not with the reps
+
+
+@dataclass
+class Twin:
+    """An account that may be the same company as an older one."""
+    row: dict
+    other: dict
+    how: str  # likely or possible
+    why: str
+
+
+def site(url):
+    """The domain of a website, however it was typed. Blank if it can't be read, or if many companies share it."""
+    url = (url or "").strip().lower()
+    try:
+        host = (urllib.parse.urlsplit(url if "//" in url else "//" + url).hostname or "").rstrip(".")
+    except ValueError:
+        return ""
+    if not re.fullmatch(r"([^\W_]([\w-]*[^\W_])?\.)+[^\W\d_][\w-]*[^\W_]", host):
+        return ""
+    if any(host == s or host.endswith("." + s) for s in SHARED_SITES):
+        return ""
+    return host[4:] if host.startswith("www.") else host
 
 
 def by_id(rows):
@@ -139,3 +173,13 @@ class Crm:
         if (self.today - day(last)).days > RECENT:
             return f"No activity in {RECENT} days. Is this still alive?"
         return "What is the new close date?"
+
+    def twins(self):
+        """Each account that may be the same company as an older one, with the oldest such account."""
+        found, at_site = [], {}
+        for a in sorted(self.accounts.values(), key=lambda a: (a["CreatedDate"], a["Id"])):
+            older = at_site.setdefault(site(a["Website"]), [])
+            if older and site(a["Website"]):
+                found.append(Twin(a, older[0], "likely", f"Same website domain ({site(a['Website'])})."))
+            older.append(a)
+        return sorted(found, key=lambda t: (t.how, by_name(t.other), by_name(t.row)))

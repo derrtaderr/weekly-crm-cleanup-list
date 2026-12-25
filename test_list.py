@@ -1,6 +1,7 @@
 """The three jobs: what is listed, what is not, and what is suggested."""
 import unittest
 
+import jobs
 from crm_case import CrmCase
 
 
@@ -175,6 +176,57 @@ class StaleDealTests(CrmCase):
         self.deal("his", None, self.user("Bo"), CloseDate="2026-12-01")
         crm = self.read()
         self.assertEqual({s.row["Name"]: s.owner_left for s in crm.stale()}, {"hers": True, "his": False})
+
+
+class SiteTests(unittest.TestCase):
+    def test_one_company_typed_many_ways(self):
+        for url in ("acme.example", "https://www.Acme.example/about?x=1", "http://acme.example:80", " WWW.acme.example ", "info@acme.example",
+                    "acme.example."):
+            self.assertEqual(jobs.site(url), "acme.example", url)
+
+    def test_not_a_website(self):
+        for url in (None, "", "n/a", "n.a.", "none", "http://", "https://[x", "TBD", "10.0.0.1", "a b.example"):
+            self.assertEqual(jobs.site(url), "", url)
+
+    def test_a_site_many_companies_share_says_nothing_about_one(self):
+        for url in ("linkedin.com/company/acme", "https://uk.linkedin.com/company/acme", "sites.google.com/view/acme", "acme.wixsite.com/home",
+                    "facebook.com/acme", "gmail.com"):
+            self.assertEqual(jobs.site(url), "", url)
+        self.assertEqual(jobs.site("notlinkedin.com"), "notlinkedin.com")
+
+
+class DuplicateTests(CrmCase):
+    """An account is compared with the ones older than it, so four accounts of one company are three things to look at."""
+
+    def add(self, name, website=None, year=None, **kw):
+        self.year = year or getattr(self, "year", 2020) + 1
+        return self.account(name, Website=website, CreatedDate=f"{self.year}-01-01T09:00:00.000+0000", **kw)
+
+    def pairs(self):
+        return [(t.how, t.row["Name"], t.other["Name"]) for t in self.read().twins()]
+
+    def test_the_same_website_domain_is_likely(self):
+        self.add("Harbor Analytics", "https://www.harbor.example")
+        self.add("HA Group", "harbor.example/home")
+        self.add("Copper", "copper.example")
+        self.assertEqual(self.pairs(), [("likely", "HA Group", "Harbor Analytics")])
+
+    def test_the_older_one_is_the_one_to_compare_with(self):
+        self.add("Newer", "harbor.example", year=2024)
+        self.add("Older", "harbor.example", year=2021)
+        self.assertEqual(self.pairs(), [("likely", "Newer", "Older")])
+
+    def test_four_accounts_of_one_company_are_three_items(self):
+        for n in "ABCD":
+            self.add(n, "harbor.example")
+        self.assertEqual(self.pairs(), [("likely", n, "A") for n in "BCD"])
+
+    def test_a_shared_site_and_no_website(self):
+        for n in "AB":
+            self.add(n, f"linkedin.com/company/{n}")
+        for n in "CD":
+            self.add(n)
+        self.assertEqual(self.pairs(), [])
 
 
 if __name__ == "__main__":
