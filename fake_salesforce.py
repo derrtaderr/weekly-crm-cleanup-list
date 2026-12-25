@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""A small stand-in for Salesforce that runs on your own machine, for the demo and the tests.
+
+It speaks the few parts of the real API that cleanup.py uses. Records live in memory and are gone when it stops.
+Every company and person in it is made up.
+
+Started as a copy of fake_salesforce.py in github.com/derrtaderr/funnel-leak-report.
+"""
+import datetime as dt
+import json
+import re
+import socket
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+API = "/services/data/v68.0"
+PREFIX = {"Account": "001", "Contact": "003", "User": "005", "Opportunity": "006", "Lead": "00Q", "Task": "00T",
+          "Organization": "00D"}
+OWNED = {"OwnerId": None, "CreatedDate": None}
+FIELDS = {
+    "User": {"Name": None, "Username": None, "Email": None, "IsActive": True, "UserType": "Standard", "ManagerId": None},
+    "Account": {"Name": None, "Website": None, "ParentId": None, "LastActivityDate": None, **OWNED},
+    "Opportunity": {"Name": None, "AccountId": None, "StageName": "Discovery", "IsClosed": False, "IsWon": False, "Amount": None,
+                    "CloseDate": None, "LastActivityDate": None, **OWNED},
+    "Contact": {"Name": None, "Email": None, "AccountId": None, **OWNED},
+    "Lead": {"Name": None, "Company": None, "IsConverted": False, **OWNED},
+    "Task": {"Subject": None, "WhatId": None, "IsClosed": False, **OWNED},
+}
+
+
+class ApiError(Exception):
+    def __init__(self, status, code, message, fields=()):
+        super().__init__(message)
+        self.status, self.code, self.message, self.fields = status, code, message, list(fields)
+
+
+def suffix(id15):
+    """The three check characters Salesforce adds to a 15-character id."""
+    out = ""
+    for i in range(0, 15, 5):
+        out += "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"[sum(1 << k for k, c in enumerate(id15[i:i + 5]) if c.isupper())]
+    return out
+
+
+class Org:
+    """The records of one made-up company's Salesforce."""
+
+    def __init__(self, token="demo-token", number=1):
+        self.token = token
+        self.tables = {t: {} for t in FIELDS}
+        self.counter = number * 1000000
+        self.id = self.new_id("Organization")
+        self.name = "Demo Org"
+        self.user_id = self.add("User", Name="Ops Admin")
+
+    def new_id(self, kind):
+        self.counter += 1
+        id15 = f"{PREFIX[kind]}{self.counter:012d}"
+        return id15 + suffix(id15)
+
+    def add(self, kind, **values):
+        unknown = set(values) - set(FIELDS[kind])
+        if unknown:
+            raise ValueError(f"{kind} has no {unknown}")
+        rid = self.new_id(kind)
+        row = {"Id": rid, **FIELDS[kind], **values}
+        if "CreatedDate" in row:
+            row["CreatedDate"] = row["CreatedDate"] or now()
+            row["OwnerId"] = row["OwnerId"] or self.user_id
+        self.tables[kind][rid] = row
+        return rid
+
+    def get(self, kind, rid):
+        return self.tables[kind].get(rid)
+
+    def all(self, kind):
+        return list(self.tables[kind].values())
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+
+
+# --- a small reader for the query language -------------------------------------------------------------------
+
+TOKEN = re.compile(r"\s*(?:(?P<str>'(?:\\.|[^'\\])*')|(?P<op>[=(),])|(?P<word>[A-Za-z_]\w*))")
+UNESCAPE = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "'": "'", '"': '"', "\\": "\\"}
+
+
+def tokens(q):
+    out, pos = [], 0
+    q = q.rstrip()
+    while pos < len(q):
+        m = TOKEN.match(q, pos)
+        if not m:
+            raise ApiError(400, "MALFORMED_QUERY", f"unexpected token near: {q[pos:pos + 20]}")
+        out.append((m.lastgroup, m.group(m.lastgroup)))
+        pos = m.end()
+    return out
+
+
+def unescape(raw):
+    def one(m):
+        if m.group(1) not in UNESCAPE:
+            raise ApiError(400, "MALFORMED_QUERY", f"invalid escape \\{m.group(1)}")
+        return UNESCAPE[m.group(1)]
+    return re.sub(r"\\(.)", one, raw[1:-1], flags=re.S)
+
+
+class Query:
+    """SELECT fields FROM one object WHERE conditions joined by AND. That is all cleanup.py asks."""
+
+    def __init__(self, org, text):
+        self.org, self.t, self.i = org, tokens(text), 0
+        self.word("SELECT")
+        self.fields = [self.next()[1]]
+        while self.peek() == ",":
+            self.next()
+            self.fields.append(self.next()[1])
+        self.word("FROM")
+        self.kind = self.next()[1]
+        if self.kind not in FIELDS:
+            raise ApiError(400, "INVALID_TYPE", f"sObject type '{self.kind}' is not supported.")
+        for f in self.fields:
+            self.check(f)
+        self.tests = []
+        if self.peek().upper() == "WHERE":
+            self.next()
+            self.tests.append(self.one())
+            while self.peek().upper() == "AND":
+                self.next()
+                self.tests.append(self.one())
+        if self.i != len(self.t):
+            raise ApiError(400, "MALFORMED_QUERY", f"unexpected token: {self.peek()}")
+
+    def peek(self):
+        return self.t[self.i][1] if self.i < len(self.t) else ""
+
+    def next(self):
+        if self.i >= len(self.t):
+            raise ApiError(400, "MALFORMED_QUERY", "unexpected end of query")
+        self.i += 1
+        return self.t[self.i - 1]
+
+    def word(self, w):
+        if self.next()[1].upper() != w:
+            raise ApiError(400, "MALFORMED_QUERY", f"expecting {w}")
+
+    def check(self, field):
+        if field != "Id" and field not in FIELDS[self.kind]:
+            raise ApiError(400, "INVALID_FIELD", f"No such column '{field}' on entity '{self.kind}'.")
+        return field
+
+    def literal(self):
+        kind, raw = self.next()
+        if kind == "str":
+            return fold(unescape(raw))
+        if raw.lower() in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[raw.lower()]
+        raise ApiError(400, "MALFORMED_QUERY", f"unexpected token: {raw}")
+
+    def one(self):
+        field = self.check(self.next()[1])
+        op = self.next()[1].upper()
+        if op == "IN":
+            self.word("(")
+            values = [self.literal()]
+            while self.peek() == ",":
+                self.next()
+                values.append(self.literal())
+            self.word(")")
+            return lambda row: fold(row[field]) in values
+        if op != "=":
+            raise ApiError(400, "MALFORMED_QUERY", f"unexpected token: {op}")
+        want = self.literal()
+        return lambda row: fold(row[field]) == want
+
+    def run(self):
+        return [{"attributes": {"type": self.kind, "url": f"{API}/sobjects/{self.kind}/{r['Id']}"}, **{f: r[f] for f in self.fields}}
+                for r in self.org.all(self.kind) if all(t(r) for t in self.tests)]
+
+
+def fold(v):
+    """Salesforce compares text without regard to case."""
+    return v.lower() if isinstance(v, str) else v
+
+
+# --- the server ----------------------------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, body, kind="application/json"):
+        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_one(self):
+        fake = self.server.fake
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        with fake.lock:
+            status, out = self.work(body)
+        self.reply(status, out)
+
+    def work(self, body):
+        fake = self.server.fake
+        try:
+            if self.headers.get("Authorization") != f"Bearer {fake.org.token}":
+                raise ApiError(401, "INVALID_SESSION_ID", "Session expired or invalid")
+            return fake.rest(self.command, self.path, body)
+        except ApiError as e:
+            return e.status, [{"message": e.message, "errorCode": e.code, "fields": e.fields}]
+
+    do_GET = do_POST = do_DELETE = do_PATCH = handle_one
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):  # skip the slow host name lookup in HTTPServer
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class FakeSalesforce:
+    """Serve an Org on this machine. `url` is the address to use as SF_INSTANCE_URL."""
+
+    def __init__(self, org, port=0):
+        self.org, self.lock = org, threading.Lock()
+        self.server = Server(("127.0.0.1", port), Handler)
+        self.server.fake = self
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def rest(self, method, path, body):
+        url = urllib.parse.urlsplit(path)
+        if method == "GET" and url.path == f"{API}/query":
+            rows = Query(self.org, urllib.parse.parse_qs(url.query)["q"][0]).run()
+            return 200, {"totalSize": len(rows), "done": True, "records": rows}
+        raise ApiError(404, "NOT_FOUND", "The requested resource does not exist")
