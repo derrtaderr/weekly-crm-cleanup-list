@@ -86,5 +86,31 @@ class QueryTests(FakeCase):
         self.assertEqual((third["done"], third["totalSize"], "nextRecordsUrl" in third), (True, 5, False))
 
 
+class OutOfSightTests(FakeCase):
+    """A record can be missing from an answer because it is deleted, or because this user may not see it."""
+
+    def setUp(self):
+        super().setUp()
+        self.a, self.b = (self.org.add("Account", Name=n) for n in ("A", "B"))
+
+    def test_a_deleted_record_shows_only_when_asked_for(self):
+        # Assumed from Salesforce's docs, not measured.
+        self.org.delete("Account", self.b)
+        self.assertEqual(self.names("SELECT Name FROM Account"), ["A"])
+        self.assertEqual(self.names("SELECT Name FROM Account", "queryAll"), ["A", "B"])
+        self.assertEqual(self.names("SELECT Name FROM Account WHERE IsDeleted = true", "queryAll"), ["B"])
+
+    def test_a_deleted_record_is_gone_for_good_after_a_while(self):
+        self.org.delete("Account", self.b, purge=True)
+        self.assertEqual(self.names("SELECT Name FROM Account", "queryAll"), ["A"])
+
+    def test_one_user_can_be_kept_from_seeing_one_record(self):
+        self.org.hide(self.b)
+        self.assertEqual(self.names("SELECT Name FROM Account"), ["A"])
+        self.assertEqual(self.names("SELECT Name FROM Account", "queryAll"), ["A"])
+        self.org.user_id = self.org.add("User", Name="Someone else")
+        self.assertEqual(self.names("SELECT Name FROM Account"), ["A", "B"])
+
+
 if __name__ == "__main__":
     unittest.main()
