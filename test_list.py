@@ -121,5 +121,30 @@ class AccountSuggestionTests(CrmCase):
         self.assertEqual(self.suggested(), (None, "Its open deals belong to 2 active people and there is no active manager. A person has to choose."))
 
 
+class LeftBehindTests(CrmCase):
+    """What stays with someone who left. This version names it and moves none of it."""
+
+    def test_contacts_unconverted_leads_and_open_tasks_are_named(self):
+        ana, bo = self.gone("Ana"), self.user("Bo")
+        self.account("Harbor", ana)
+        for owner in (ana, bo):
+            self.org.add("Contact", Name="Zoe", OwnerId=owner)
+            self.org.add("Contact", Name="Dee", OwnerId=owner)
+            self.org.add("Lead", Name="Eli", Company="Ember", OwnerId=owner)
+            self.org.add("Lead", Name="Old", Company="Ember", OwnerId=owner, IsConverted=True)
+            self.org.add("Task", Subject="Call back", OwnerId=owner)
+            self.org.add("Task", Subject="Done", OwnerId=owner, IsClosed=True)
+        crm = self.read()
+        got = crm.left_behind(crm.handovers())
+        self.assertEqual({who: [(kind, r["Name"]) for kind, r in rows] for who, rows in got.items()},
+                         {ana: [("contact", "Dee"), ("contact", "Zoe"), ("lead", "Eli"), ("task", "Call back")]})
+
+    def test_nobody_left_means_no_questions(self):
+        self.account("Harbor", self.user("Bo"))
+        crm = self.read()
+        asked = self.fake.hits
+        self.assertEqual((crm.left_behind(crm.handovers()), self.fake.hits), ({}, asked))
+
+
 if __name__ == "__main__":
     unittest.main()

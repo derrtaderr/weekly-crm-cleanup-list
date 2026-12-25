@@ -95,3 +95,13 @@ class Crm:
         if not works(boss):
             return None, None
         return boss, f"{'Manager of' if boss['Id'] == person['ManagerId'] else 'Nearest active manager above'} {person['Name']}."
+
+    def left_behind(self, handovers):
+        """The contacts, unconverted leads and open tasks still with the people who left, as (kind, row) by person."""
+        out = {h.person["Id"]: [] for h in handovers}
+        for what, kind, name, also in (("contact", "Contact", "Name", None), ("lead", "Lead", "Name", "IsConverted = false"),
+                                       ("task", "Task", "Subject", "IsClosed = false")):
+            rows = [{"Id": r["Id"], "Name": r[name], "OwnerId": r["OwnerId"]} for r in self.sf.find(kind, [name, "OwnerId"], "OwnerId", out, also)]
+            for r in sorted(rows, key=by_name):
+                out[r["OwnerId"]].append((what, r))
+        return out
