@@ -4,10 +4,13 @@ import os
 from dataclasses import dataclass, field
 
 import files
-from jobs import by_id
+from jobs import by_id, day
 from salesforce import kind_of
 
 TOOL = "weekly-crm-cleanup-list"
+
+
+KEEP = 30  # days to remember an item nobody can see any more
 
 
 @dataclass
@@ -17,12 +20,21 @@ class Fixed:
 
 
 @dataclass
+class Unsure:
+    """No longer on the list, but its record can't be read, so there is no telling whether it was fixed."""
+    key: str
+    name: str
+    item: dict
+
+
+@dataclass
 class Change:
     """This run next to the last one. Items are known by a key: the job, then the record's id."""
     first: bool
     items: dict  # everything open now, by key
     since: dict = field(default_factory=dict)  # key to the date it was first seen, for what was open last time too
     fixed: list = field(default_factory=list)
+    unsure: list = field(default_factory=list)
 
     @property
     def names(self):
@@ -51,7 +63,8 @@ def load(path, org, today):
 
 
 def save(path, org, today, change):
-    items = {key: {**item, "since": change.since.get(key, str(today))} for key, item in change.items.items()}
+    items = {key: {**item, "since": change.since.get(key, str(today)), "seen": str(today)} for key, item in change.items.items()}
+    items.update({u.key: u.item for u in change.unsure})
     files.save(path, json.dumps({"tool": TOOL, "org": org, "date": str(today), "items": items}, indent=1))
 
 
@@ -64,7 +77,12 @@ def compare(crm, last):
         else:
             gone[key] = item
     look = Look(crm, gone)
-    change.fixed = [Fixed(item["name"], look.why(key, item)) for key, item in gone.items()]
+    for key, item in gone.items():
+        why = look.why(key, item)
+        if why:
+            change.fixed.append(Fixed(item["name"], why))
+        elif (crm.today - day(item["seen"])).days <= KEEP:
+            change.unsure.append(Unsure(key, item["name"], item))
     return change
 
 
@@ -80,17 +98,18 @@ class Look:
                         for r in crm.sf.find(kind, ["Name"], "Id", missing, also="IsDeleted = true", deleted=True)}
 
     def why(self, key, item):
-        """Why an item is off the list."""
+        """Why an item is off the list, or None if its records can't be read."""
         job, rid = key.split(":")
         if job == "twin":
             if {rid, item["other"]} & self.deleted:
                 return "one of the two was merged or deleted"
-            return "no longer looks like the same company"
+            return "no longer looks like the same company" if {rid, item["other"]} <= set(self.crm.accounts) else None
         if rid in self.closed:
             return f"closed as {'won' if self.closed[rid]['IsWon'] else 'lost'}"
         if rid in self.deleted:
             return "deleted"
         row = self.crm.deals.get(rid) or self.crm.accounts.get(rid)
-        if job == "stale":
+        if row and job == "stale":
             return f"close date is now {row['CloseDate']}"
-        return f"now with {self.crm.users[row['OwnerId']]['Name']}"
+        owner = row and self.crm.users.get(row["OwnerId"])
+        return f"now with {owner['Name']}" if owner else None
