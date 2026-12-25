@@ -278,12 +278,12 @@ class Before:
 
     def __init__(self, sf, kind, rid):
         self.sf, self.kind, self.id = sf, kind, rid
-        self.fields = list(WATCHED) if kind == "Opportunity" else []
+        self.fields = ["Name"] + ["IsClosed", *WATCHED] * (kind == "Opportunity")
         self.record, self.deals = self._look()
 
     def _look(self):
         deals = self.sf.find("Opportunity", ["OwnerId"], "AccountId", [self.id], also="IsClosed = false") if self.kind == "Account" else []
-        rows = self.sf.find(self.kind, ["OwnerId"] + self.fields, "Id", [self.id])  # last, so little time passes before the write
+        rows = self.sf.find(self.kind, ["OwnerId", *self.fields], "Id", [self.id])  # last, so little time passes before the write
         return rows and rows[0], {d["Id"]: d["OwnerId"] for d in deals}
 
     def wrong(self, owner):
@@ -326,7 +326,7 @@ def save_done(log, entry, **fields):
 def move_row(sf, log, move, **who):
     """Write one checked row and read it back. Returns what happened, as a kind to count and words to print."""
     before = Before(sf, move.kind, move.id)
-    if not before.record or before.record["OwnerId"] != move.old["Id"]:
+    if not before.record or any(before.record[f] != was for f, was in move.row.items() if f in before.record and f != "attributes"):
         raise Skip("It changed while it was being checked. Run list again.")
     entry = log.start(record=move.id, old=move.old["Id"], new=move.new["Id"], **who)
     try:
