@@ -101,7 +101,7 @@ def new_owner(sf, text):
     text = text[1:] if text[:1] == "'" else text  # added to keep a spreadsheet from running it
     if not text:
         raise Problem("new_owner is empty. Type a name, an email or a user id.")
-    fields = ["Name", "IsActive", "UserType"]
+    fields = ["Name", "IsActive", "UserType", "Email", "Username"]
     named = re.fullmatch(r"(.*?)\s*\((005\w+)\)", text)
     uid = salesforce.full_id(named[2] if named else text, "User")
     if uid:
@@ -116,7 +116,8 @@ def new_owner(sf, text):
     if not active:
         raise Problem("new_owner isn't an active person. The login is off, or it belongs to a system or a partner." if found else
                       "new_owner matches nobody your Salesforce user can see.")
-    return active[0]
+    # Chosen by hand, so show which person with this name it is.
+    return {**active[0], "shown": active[0]["Name"] if named else f"{active[0]['Name']}, {active[0]['Email'] or active[0]['Username']}"}
 
 
 class Move:
@@ -150,7 +151,7 @@ class Move:
         return [self.id, self.old["Id"], self.new["Id"]]
 
     def __str__(self):
-        change = f"already with {self.new['Name']}" if self.done else f"{self.old['Name']} -> {self.new['Name']}"
+        change = f"already with {self.new['shown']}" if self.done else f"{self.old['Name']} -> {self.new['shown']}"
         return clean(f"{self.row['Name']} ({self.id}): {change}")
 
 
