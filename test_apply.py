@@ -1,7 +1,10 @@
 """Apply: only approved rows, only after a dry run, only the owner, and each one read back."""
 import os
+import subprocess
+import sys
 import unittest
 
+import cleanup
 from crm_case import CrmCase
 
 
@@ -326,6 +329,20 @@ class LastMomentTests(ApplyCase):
                     self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
                     self.assertIn("SKIPPED. It changed while it was being checked.", self.out)
                     self.org.get("Account" if rid == self.acct else "Opportunity", rid).update(OwnerId=self.ana, IsDeleted=False)
+
+
+class TerminalTests(ApplyCase):
+    def test_a_name_the_terminal_can_not_show_does_not_stop_the_run(self):
+        self.org.get("Account", self.acct)["Name"] = "Copper \u6771\u4eac"
+        self.list()
+        self.write_plan([{**r, "approve": "yes"} for r in self.rows()])
+        env = {**os.environ, "PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"}
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(cleanup.__file__)), "cleanup.py"), "apply", self.path("c/owner_plan.csv")]
+        for flags in ([], ["--write"]):
+            done = subprocess.run(cmd + flags, env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Copper \\u6771", done.stdout)
+        self.assertEqual(self.owner(self.acct), self.mia)
 
 
 if __name__ == "__main__":
