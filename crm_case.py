@@ -66,3 +66,29 @@ class CrmCase(unittest.TestCase):
     def rows(self, name="owner_plan.csv"):
         with open(self.path(f"c/{name}"), newline="", encoding="utf-8-sig") as f:
             return list(csv.DictReader(f))
+
+    def approve(self, *names, word="yes", new_owner=None):
+        """Make a plan and type a word next to these records, or next to all of them."""
+        self.list()
+        self.assertEqual(self.code, 0, self.out)
+        rows = self.rows()
+        for r in rows:
+            if not names or r["name"] in names:
+                r["approve"] = word
+                r["new_owner"] = r["new_owner"] if new_owner is None else new_owner
+        self.write_plan(rows)
+        return rows
+
+    def write_plan(self, rows):
+        with open(self.path("c/owner_plan.csv"), "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+
+    def apply(self, *flags):
+        self.fake.writes.clear()
+        self.code, self.out = self.run_cmd("apply", self.path("c/owner_plan.csv"), *flags)
+        return self.out
+
+    def owner(self, rid):
+        return self.org.get(salesforce.kind_of(rid), rid)["OwnerId"]

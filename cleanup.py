@@ -4,12 +4,14 @@
 Standard library only. It reads the address from SF_INSTANCE_URL and an access token from SF_ACCESS_TOKEN.
 
     python3 cleanup.py list
+    python3 cleanup.py apply cleanup/owner_plan.csv
 """
 import argparse
 import datetime as dt
 import os
 import sys
 import uuid
+from collections import Counter
 
 import files
 import jobs
@@ -52,6 +54,56 @@ def keep_aside(path):
     return f"{base}_old_{n}.csv"
 
 
+# --- apply ---------------------------------------------------------------------------------------------------
+
+def read_plan(path, org):
+    """The approved rows of a plan, as (line number, row)."""
+    rows = files.read_csv(path, report.PLAN, "Use the owner_plan.csv that list wrote.")
+    approved = [(line, r) for line, r in rows if (r["approve"] or "").strip().lower() == "yes"]
+    odd = sum(bool((r["approve"] or "").strip()) for _, r in rows) - len(approved)
+    if odd:
+        print(f"{odd} {'row has' if odd == 1 else 'rows have'} something else in approve and were left out. Only the word yes counts.")
+    return approved
+
+
+class Move:
+    """One approved row, checked against what Salesforce holds now."""
+
+    def __init__(self, sf, row):
+        self.id, self.kind = row["record_id"], salesforce.kind_of(row["record_id"])
+        self.row = sf.find(self.kind, ["Name", "OwnerId"], "Id", [self.id])[0]
+        self.old = sf.find("User", ["Name"], "Id", [self.row["OwnerId"]])[0]
+        self.new = sf.find("User", ["Name"], "Id", [row["new_owner"].split("(")[1].rstrip(")")])[0]
+
+    def __str__(self):
+        return clean(f"{self.row['Name']} ({self.id}): {self.old['Name']} -> {self.new['Name']}")
+
+
+def cmd_apply(args):
+    sf = salesforce.connect()
+    approved = read_plan(args.plan, sf.whoami()["org"])
+    if not approved:
+        print("No rows are approved, so there is nothing to do.")
+        return 0
+    return dry_run(sf, approved)
+
+
+def dry_run(sf, approved):
+    old = Counter()
+    for _, row in approved:
+        move = Move(sf, row)
+        print(move)
+        old[move.old["Name"]] += 1
+    print()
+    for name, n in old.items():
+        print(clean(f"Normally can't be undone, {report.count(n, 'record')}: {name}{report.OFF}"))
+    print(f"\nDry run. Nothing was written. {len(approved)} would move.")
+    print("If that is right, run the same command again with --write.")
+    return 0
+
+
+# --- command line --------------------------------------------------------------------------------------------
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
@@ -59,6 +111,9 @@ def parser():
     c.add_argument("--out", default="cleanup", metavar="FOLDER", help="where to put the files (default: cleanup)")
     c.add_argument("--today", type=dt.date.fromisoformat, default=dt.date.today(), metavar="YYYY-MM-DD", help="use another date as today")
     c.set_defaults(run=cmd_list)
+    c = sub.add_parser("apply", help="show what the rows you approved would change. With --write, change it")
+    c.add_argument("plan", metavar="PLAN.csv")
+    c.set_defaults(run=cmd_apply)
     return p
 
 
