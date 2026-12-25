@@ -3,10 +3,15 @@
 Started as a copy of the client in fix_deals.py, github.com/derrtaderr/funnel-leak-report.
 Errors never hold a person's name or id, the token or the address of an org, because people paste errors into tickets.
 """
+import json
 import os
 import re
 import unicodedata
+import urllib.parse
+import urllib.request
 
+API = "68.0"
+TIMEOUT = 60  # seconds to wait for one answer
 LOCAL = ("127.0.0.1", "localhost", "::1")
 PREFIX = {"Account": "001", "Contact": "003", "User": "005", "Opportunity": "006", "Organization": "00D"}
 
@@ -48,9 +53,41 @@ def kind_of(value):
     return next((kind for kind in PREFIX if full_id(value, kind)), None)
 
 
+def quote(text):
+    """Text as a query string that can't end early."""
+    for raw, safe in (("\\", "\\\\"), ("'", "\\'"), ("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t"), ("\b", "\\b"), ("\f", "\\f")):
+        text = text.replace(raw, safe)
+    return f"'{text}'"
+
+
 class Salesforce:
     def __init__(self, url, token):
         self.url, self._token = url, token
+
+    def _send(self, method, path, body=None, headers=None):
+        req = urllib.request.Request(self.url + path, data=body, method=method, headers=headers or {})
+        req.add_header("Authorization", f"Bearer {self._token}")
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return r.read()
+
+    def query(self, soql, deleted=False):
+        """Every row of a query, across all its pages. With `deleted`, also records in the recycle bin."""
+        path = f"/services/data/v{API}/query{'All' if deleted else ''}?" + urllib.parse.urlencode({"q": soql})
+        rows = []
+        while path:
+            page = json.loads(self._send("GET", path))
+            rows += page["records"]
+            path = page.get("nextRecordsUrl")
+        return rows
+
+    def find(self, kind, fields, field, values, also=None, deleted=False):
+        """Rows where a field is one of the values. Long lists take several queries."""
+        values, rows = sorted(set(values)), {}
+        for i in range(0, len(values), 100):
+            where = f"{field} IN ({', '.join(map(quote, values[i:i + 100]))})" + (f" AND {also}" if also else "")
+            for r in self.query(f"SELECT Id, {', '.join(fields)} FROM {kind} WHERE {where}", deleted):
+                rows[r["Id"]] = r
+        return list(rows.values())
 
 
 def connect():

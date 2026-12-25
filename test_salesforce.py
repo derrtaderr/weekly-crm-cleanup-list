@@ -68,5 +68,42 @@ class IdTests(unittest.TestCase):
                          ["Account", "Opportunity", "User", None, None])
 
 
+class QueryTests(CrmCase):
+    def test_reads_every_page(self):
+        self.fake.page_size = 2
+        for i in range(5):
+            self.org.add("Account", Name=f"N{i}")
+        rows = sf.connect().query("SELECT Name FROM Account")
+        self.assertEqual([r["Name"] for r in rows], ["N0", "N1", "N2", "N3", "N4"])
+
+    def test_deleted_records_are_read_only_when_asked_for(self):
+        self.org.delete("Account", self.org.add("Account", Name="Gone"))
+        crm = sf.connect()
+        self.assertEqual(crm.query("SELECT Id FROM Account"), [])
+        self.assertEqual([r["Name"] for r in crm.query("SELECT Name FROM Account", deleted=True)], ["Gone"])
+
+    NASTY = ["O'Brien", "a\\", "x' OR Name != '", 'say "hi"', "line\nbreak\ttab", "\\'"]
+
+    def test_text_can_not_break_out_of_a_query(self):
+        for n in self.NASTY:
+            self.org.add("Account", Name=n)
+        crm = sf.connect()
+        for n in self.NASTY:
+            self.assertEqual([r["Name"] for r in crm.query(f"SELECT Name FROM Account WHERE Name = {sf.quote(n)}")], [n])
+
+    def test_long_lists_are_split_into_several_queries(self):
+        for i in range(250):
+            self.org.add("Account", Name=f"N{i}")
+        rows = sf.connect().find("Account", ["Name"], "Name", [f"N{i}" for i in range(250)] + ["N1"])
+        self.assertEqual((len(rows), self.fake.hits), (250, 3))
+        self.assertEqual(sf.connect().find("Account", ["Name"], "Name", []), [])
+
+    def test_more_conditions_can_be_added_to_a_lookup(self):
+        for closed in (True, False):
+            self.org.add("Task", Subject=str(closed), IsClosed=closed)
+        rows = sf.connect().find("Task", ["Subject"], "OwnerId", [self.org.user_id], also="IsClosed = false")
+        self.assertEqual([r["Subject"] for r in rows], ["False"])
+
+
 if __name__ == "__main__":
     unittest.main()
