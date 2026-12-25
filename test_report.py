@@ -135,8 +135,18 @@ class ListFileTests(ReportCase):
     def test_text_from_the_crm_can_not_add_links_or_html(self):
         self.account("![x](http://evil.example/a.png) <img src=y> **b** `c` \\\n# Big\x1b[2J", self.ana)
         md = self.md()
-        self.assertIn(r"!\[x\](http://evil.example/a.png) \<img src=y\> \*\*b\*\* \`c\` \\ # Big\[2J", md)
+        self.assertIn(r"!\[x\](http\://evil.example/a.png) \<img src=y\> \*\*b\*\* \`c\` \\ # Big\[2J", md)
         self.assertNotIn("\n# Big", md)
+
+
+    def test_a_bare_address_or_underscores_do_nothing_either(self):
+        for name, shown in (("see https://evil.example", r"see https\://evil.example"), ("www.evil.example", r"www\.evil.example"),
+                            ("WWW.evil.example", r"WWW\.evil.example"), ("a@evil.example", r"a\@evil.example"), ("__Big__ _deal_", r"\_\_Big\_\_ \_deal\_"),
+                            ("~~old~~", r"\~\~old\~\~"), ("&lt;b&gt; &#64;", r"\&lt;b\&gt; \&#64;"), ("R&D: 50% a.b", "R&D: 50% a.b")):
+            with self.subTest(name=name):
+                self.org.tables["Account"].clear()
+                self.account(name, self.ana)
+                self.assertIn(f"- Account **{shown}** (001", self.md())
 
 
 class StatusTests(ReportCase):

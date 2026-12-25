@@ -46,8 +46,8 @@ def count(n, thing):
 
 
 def md(text):
-    """CRM text on one line, as plain words: no links, pictures, HTML or bold."""
-    return re.sub(r"([\\`*\[\]<>])", r"\\\1", clean(text))
+    """CRM text on one line, as plain words: no links, pictures, HTML or bold. Many readers also turn a bare address into a link."""
+    return re.sub(r"([\\`*_~\[\]<>@]|:(?=//)|&(?=#?\w+;)|(?<=\bwww)\.)", r"\\\1", clean(text), flags=re.I)
 
 
 def ref(row):
