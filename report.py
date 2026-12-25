@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from itertools import groupby
 
-from jobs import KIND, day
+from jobs import KIND, by_id, day
 from salesforce import clean
 
 PLAN = ["approve", "status", "type", "name", "account", "close_date", "current_owner", "new_owner", "why", "note", "undo", "record_id", "owner_id",
@@ -11,9 +11,20 @@ PLAN = ["approve", "status", "type", "name", "account", "close_date", "current_o
 LEFT = ["still_with", "type", "name", "record_id"]
 TITLE = "# CRM cleanup list"
 OFF = "'s login is off, and Salesforce refuses to give a record back to a login that is off."
+MANY = 5  # names to show before counting the rest
 
 
-FROZEN = "Frozen logins couldn't be checked, so a suggested owner may be someone who is about to leave."
+def names(rows):
+    """The first few names, and how many more there are."""
+    return ", ".join([clean(r["Name"]) or "no name" for r in rows[:MANY]] + [f"and {len(rows) - MANY:,} more"] * (len(rows) > MANY))
+
+
+def not_known(people):
+    """A line that names those of these people whose login couldn't be checked, if there are any."""
+    who = list(by_id(u for u in people if u and u["unsure"]).values())
+    if who:
+        yield (f"Couldn't check whether {'this login is' if len(who) == 1 else 'these logins are'} frozen: {names(who)}. "
+               "Someone with a frozen login may be about to leave.")
 
 
 def person(user):
@@ -117,8 +128,7 @@ def people(crm, stays, tag):
                "is no telling whether that person left.")
     if handovers:
         yield "To move any of these, type yes next to them in owner_plan.csv. Then run apply."
-        if not crm.frozen_known:
-            yield FROZEN
+        yield from map(md, not_known(h.new for h in handovers))
     for _, records in groupby(handovers, key=lambda h: h.person["Id"]):
         records = list(records)
         who = records[0].person
@@ -141,10 +151,9 @@ def behind(who, rows):
     """What is still with someone who left, with the first few names."""
     parts = []
     for what, thing in (("contact", "contact"), ("lead", "lead"), ("task", "open task")):
-        names = [md(r["Name"]) or "no name" for kind, r in rows if kind == what]
-        if names:
-            more = [f"and {len(names) - 5:,} more"] if len(names) > 5 else []
-            parts.append(f"{count(len(names), thing)} ({', '.join(names[:5] + more)})")
+        theirs = [r for kind, r in rows if kind == what]
+        if theirs:
+            parts.append(f"{count(len(theirs), thing)} ({md(names(theirs))})")
     if not parts:
         return f"Nothing else is still with {md(who['Name'])}."
     return f"Stays with {md(who['Name'])}, because this tool doesn't move it: {', '.join(parts)}. All of them are in left_behind.csv."

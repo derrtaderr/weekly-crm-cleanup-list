@@ -114,9 +114,9 @@ def why_not(user):
 
 
 def frozen(sf, ids):
-    """Which of these users have a frozen login, or None if there is no telling.
+    """Which of these users have a frozen login, and for which there is no telling.
 
-    Someone whose login is frozen still counts as active. Some users have no row at all, so one that is missing says nothing.
+    Someone whose login is frozen still counts as active. Some users have no row at all, and some people may not read any.
     """
     try:
         rows = sf.find("UserLogin", ["UserId", "IsFrozen"], "UserId", ids)
@@ -124,7 +124,7 @@ def frozen(sf, ids):
         if e.unsure:
             raise
         rows = []
-    return {r["UserId"] for r in rows if r["IsFrozen"]} if rows or not ids else None
+    return {r["UserId"] for r in rows if r["IsFrozen"]}, set(ids) - {r["UserId"] for r in rows}
 
 
 class Crm:
@@ -135,7 +135,6 @@ class Crm:
         self.deals = by_id(sf.select("Opportunity", DEAL, "IsClosed = false"))
         self.accounts = by_id(sf.select("Account", ACCOUNT))
         owners = {r["OwnerId"] for rows in (self.deals, self.accounts) for r in rows.values()} - {None}
-        self.frozen_known = True
         self.users = self._people(owners)
         self.deals_at = {}
         for d in self.deals.values():
@@ -149,10 +148,9 @@ class Crm:
             found = by_id(self.sf.find("User", USER, "Id", ids))
             users.update(found)
             could = {i for i, u in found.items() if works(u)}
-            stopped = frozen(self.sf, could)
-            self.frozen_known = self.frozen_known and stopped is not None
-            for i in stopped or ():
-                users[i]["Frozen"] = True
+            stopped, unsure = frozen(self.sf, could)
+            for i in could:
+                users[i].update(Frozen=i in stopped, unsure=i in unsure)
             ids = {u["ManagerId"] for u in found.values() if not works(u)} - {None} - asked
         return users
 
