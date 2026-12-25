@@ -253,6 +253,17 @@ class NotReallyFixedTests(WeeklyCase):
         self.week()
         self.assertEqual((self.fixed(), self.change.unsure[0].why), ({}, "now with Cy, someone whose login is frozen"))
 
+    def test_a_new_owner_whose_login_could_not_be_checked_is_said_even_if_nobody_left(self):
+        acct, cy = self.account("Harbor", self.ana), self.user("Cy")
+        self.list(LAST_WEEK)
+        self.org.get("Account", acct)["OwnerId"] = cy
+        self.org.no_access.add("UserLogin")
+        said = self.list()
+        self.assertIn("People who left: 0 people", said)
+        self.assertIn("\nCouldn't check whether this login is frozen: Cy. Someone with a frozen login may be about to leave.\n", said)
+        self.assertIn(f"## Fixed since the last run\n\n- **Harbor** ({acct}): now with Cy. Couldn't check whether that login is frozen\n", self.text("list.md"))
+        self.assertNotIn("frozen", self.list() + self.text("list.md"), "it is said once")
+
     def test_two_accounts_that_were_linked(self):
         old, new = (self.account(n, self.bo, Website="ridge.example", CreatedDate=f"202{i}-01-01T00:00:00.000+0000") for i, n in enumerate(("Old", "New")))
         self.week(LAST_WEEK)
