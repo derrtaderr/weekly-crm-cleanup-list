@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API = "/services/data/v68.0"
 PREFIX = {"Account": "001", "Contact": "003", "User": "005", "Opportunity": "006", "Lead": "00Q", "Task": "00T",
           "Organization": "00D"}
-OWNED = {"OwnerId": None, "CreatedDate": None}
+OWNED = {"OwnerId": None, "CreatedDate": None, "IsDeleted": False}
 FIELDS = {
     "User": {"Name": None, "Username": None, "Email": None, "IsActive": True, "UserType": "Standard", "ManagerId": None},
     "Account": {"Name": None, "Website": None, "ParentId": None, "LastActivityDate": None, **OWNED},
@@ -53,6 +53,7 @@ class Org:
         self.id = self.new_id("Organization")
         self.name = "Demo Org"
         self.user_id = self.add("User", Name="Ops Admin")
+        self.hidden = set()  # (user, record) pairs from hide()
 
     def new_id(self, kind):
         self.counter += 1
@@ -76,6 +77,20 @@ class Org:
 
     def all(self, kind):
         return list(self.tables[kind].values())
+
+    def delete(self, kind, rid, purge=False):
+        """Put a record in the recycle bin, or with `purge` remove it for good."""
+        if purge:
+            del self.tables[kind][rid]
+        else:
+            self.tables[kind][rid]["IsDeleted"] = True
+
+    def hide(self, rid, user=None):
+        """Keep one user from seeing one record. Without a name, the user the token belongs to."""
+        self.hidden.add((user or self.user_id, rid))
+
+    def sees(self, rid):
+        return (self.user_id, rid) not in self.hidden
 
 
 def now():
@@ -111,8 +126,8 @@ def unescape(raw):
 class Query:
     """SELECT fields FROM one object WHERE conditions joined by AND. That is all cleanup.py asks."""
 
-    def __init__(self, org, text):
-        self.org, self.t, self.i = org, tokens(text), 0
+    def __init__(self, org, text, deleted=False):
+        self.org, self.t, self.i, self.deleted = org, tokens(text), 0, deleted
         self.word("SELECT")
         self.fields = [self.next()[1]]
         while self.peek() == ",":
@@ -178,7 +193,8 @@ class Query:
 
     def run(self):
         return [{"attributes": {"type": self.kind, "url": f"{API}/sobjects/{self.kind}/{r['Id']}"}, **{f: r[f] for f in self.fields}}
-                for r in self.org.all(self.kind) if all(t(r) for t in self.tests)]
+                for r in self.org.all(self.kind) if self.org.sees(r["Id"]) and (self.deleted or not r.get("IsDeleted"))
+                and all(t(r) for t in self.tests)]
 
 
 def fold(v):
@@ -247,8 +263,8 @@ class FakeSalesforce:
 
     def rest(self, method, path, body):
         url = urllib.parse.urlsplit(path)
-        if method == "GET" and url.path == f"{API}/query":
-            rows = Query(self.org, urllib.parse.parse_qs(url.query)["q"][0]).run()
+        if method == "GET" and url.path in (f"{API}/query", f"{API}/queryAll"):
+            rows = Query(self.org, urllib.parse.parse_qs(url.query)["q"][0], deleted=url.path.endswith("All")).run()
             key = f"01g{len(self.cursors):015d}"
             self.cursors[key] = rows
             return 200, self.page(key, 0)
