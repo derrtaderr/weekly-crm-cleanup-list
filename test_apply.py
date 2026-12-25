@@ -250,11 +250,72 @@ class DryRunFirstTests(ApplyCase):
         self.write_plan([{**r, "plan_id": "another"} for r in rows])
         self.refused()
 
-    def test_the_file_that_remembers_it_holds_no_names(self):
+    def test_the_file_that_remembers_it_holds_ids_only(self):
         self.approve()
         self.apply()
         with open(self.path("c/owner_plan.csv.shown")) as f:
-            self.assertRegex(f.read(), r"^[0-9a-f]{64}\n$")
+            text = f.read()
+        for private in ("Ana", "Bo", "Mia", "Copper", "Renewal", "@"):
+            self.assertNotIn(private, text)
+
+    def test_a_file_that_can_not_be_read_counts_as_no_dry_run(self):
+        self.approve()
+        for text in ("", "0" * 64, "[]", '{"rows": 1}', "\x00"):
+            with open(self.path("c/owner_plan.csv.shown"), "w") as f:
+                f.write(text)
+            self.refused()
+
+
+class ShownMoveTests(ApplyCase):
+    """The rows can be the same while what they mean has changed. Only a move the dry run spelled out is written."""
+
+    def off(self, *people):
+        for p in people:
+            self.org.get("User", p)["IsActive"] = False
+
+    def on(self, *people):
+        for p in people:
+            self.org.get("User", p)["IsActive"] = True
+
+    def not_written(self):
+        self.apply("--write")
+        self.assertEqual((self.code, self.fake.writes, self.owner(self.acct)), (1, [], self.ana), self.out)
+        self.assertIn(f"account {self.acct}: NOT DONE. No dry run has shown this move. Run apply without --write, read it, and then write.", self.out)
+
+    def test_two_people_had_that_name_and_one_of_them_left(self):
+        first, _ = self.user("Alex Kim"), self.user("Alex Kim")
+        self.approve("Copper", new_owner="Alex Kim")
+        self.assertIn("NOT POSSIBLE", self.apply())
+        self.off(first)
+        self.not_written()
+
+    def test_the_old_owner_could_log_in_at_the_dry_run(self):
+        self.approve("Copper")
+        self.on(self.ana)
+        self.assertIn("SKIPPED", self.apply())
+        self.off(self.ana)
+        self.not_written()
+
+    def test_the_name_means_someone_else_now(self):
+        first, second = self.user("Alex Kim"), self.gone("Alex Kim")
+        self.approve("Copper", new_owner="Alex Kim")
+        self.assertIn("1 would move", self.apply())
+        self.off(first)
+        self.on(second)
+        self.not_written()
+        self.apply()
+        self.apply("--write")
+        self.assertEqual((self.code, self.owner(self.acct)), (0, second), "a new dry run is enough")
+
+    def test_the_other_rows_go_on(self):
+        self.approve()
+        self.on(self.ana)
+        self.off(self.ana)
+        self.apply()
+        self.org.get("User", self.bo)["IsActive"] = False
+        self.org.get("Account", self.org.get("Opportunity", self.deal_id)["AccountId"])["OwnerId"] = self.mia
+        self.apply("--write")
+        self.assertEqual((self.code, self.owner(self.acct), self.owner(self.deal_id)), (1, self.mia, self.ana), self.out)
 
 
 class ReadBackTests(ApplyCase):
