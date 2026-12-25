@@ -4,17 +4,29 @@ import os
 from dataclasses import dataclass, field
 
 import files
+from jobs import by_id
+from salesforce import kind_of
 
 TOOL = "weekly-crm-cleanup-list"
+
+
+@dataclass
+class Fixed:
+    name: str
+    why: str
 
 
 @dataclass
 class Change:
     """This run next to the last one. Items are known by a key: the job, then the record's id."""
     first: bool
-    names: dict  # key to record name, for everything open now
+    items: dict  # everything open now, by key
     since: dict = field(default_factory=dict)  # key to the date it was first seen, for what was open last time too
     fixed: list = field(default_factory=list)
+
+    @property
+    def names(self):
+        return {key: item["name"] for key, item in self.items.items()}
 
     def status(self, key):
         if self.first:
@@ -23,11 +35,11 @@ class Change:
 
 
 def problems(crm):
-    """Everything open now, by key."""
-    found = {f"owner:{h.row['Id']}": h.row for h in crm.handovers()}
-    found.update({f"stale:{s.row['Id']}": s.row for s in crm.stale()})
-    found.update({f"twin:{t.row['Id']}": t.row for t in crm.twins()})
-    return {key: row["Name"] for key, row in found.items()}
+    """Everything open now, by key: its name, and for a duplicate the account it looks like."""
+    found = {f"owner:{h.row['Id']}": {"name": h.row["Name"]} for h in crm.handovers()}
+    found.update({f"stale:{s.row['Id']}": {"name": s.row["Name"]} for s in crm.stale()})
+    found.update({f"twin:{t.row['Id']}": {"name": t.row["Name"], "other": t.other["Id"]} for t in crm.twins()})
+    return found
 
 
 def load(path, org, today):
@@ -39,13 +51,46 @@ def load(path, org, today):
 
 
 def save(path, org, today, change):
-    items = {key: {"name": name, "since": change.since.get(key, str(today))} for key, name in change.names.items()}
+    items = {key: {**item, "since": change.since.get(key, str(today))} for key, item in change.items.items()}
     files.save(path, json.dumps({"tool": TOOL, "org": org, "date": str(today), "items": items}, indent=1))
 
 
 def compare(crm, last):
-    change = Change(first=last is None, names=problems(crm))
+    change = Change(first=last is None, items=problems(crm))
+    gone = {}
     for key, item in (last or {}).items():
-        if key in change.names:
+        if key in change.items:
             change.since[key] = item["since"]
+        else:
+            gone[key] = item
+    look = Look(crm, gone)
+    change.fixed = [Fixed(item["name"], look.why(key, item)) for key, item in gone.items()]
     return change
+
+
+class Look:
+    """What became of items that are no longer on the list."""
+
+    def __init__(self, crm, gone):
+        self.crm = crm
+        ids = {key.split(":")[1] for key in gone} | {item["other"] for item in gone.values() if "other" in item}
+        deals, accounts = ({i for i in ids if kind_of(i) == kind} for kind in ("Opportunity", "Account"))
+        self.closed = by_id(crm.sf.find("Opportunity", ["IsWon"], "Id", deals - set(crm.deals), also="IsClosed = true"))
+        self.deleted = {r["Id"] for kind, missing in (("Opportunity", deals - set(crm.deals) - set(self.closed)), ("Account", accounts - set(crm.accounts)))
+                        for r in crm.sf.find(kind, ["Name"], "Id", missing, also="IsDeleted = true", deleted=True)}
+
+    def why(self, key, item):
+        """Why an item is off the list."""
+        job, rid = key.split(":")
+        if job == "twin":
+            if {rid, item["other"]} & self.deleted:
+                return "one of the two was merged or deleted"
+            return "no longer looks like the same company"
+        if rid in self.closed:
+            return f"closed as {'won' if self.closed[rid]['IsWon'] else 'lost'}"
+        if rid in self.deleted:
+            return "deleted"
+        row = self.crm.deals.get(rid) or self.crm.accounts.get(rid)
+        if job == "stale":
+            return f"close date is now {row['CloseDate']}"
+        return f"now with {self.crm.users[row['OwnerId']]['Name']}"
