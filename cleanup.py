@@ -9,6 +9,7 @@ Standard library only. It reads the address from SF_INSTANCE_URL and an access t
 import argparse
 import datetime as dt
 import os
+import re
 import sys
 import uuid
 from collections import Counter
@@ -57,8 +58,15 @@ def keep_aside(path):
 # --- apply ---------------------------------------------------------------------------------------------------
 
 def read_plan(path, org):
-    """The approved rows of a plan, as (line number, row)."""
+    """The approved rows of a plan, as (line number, row), after checking the whole plan was made for this org."""
     rows = files.read_csv(path, report.PLAN, "Use the owner_plan.csv that list wrote.")
+    for line, r in rows:
+        sound = (salesforce.kind_of(r["record_id"]) in report.KIND and salesforce.full_id(r["owner_id"], "User") and r["plan_id"]
+                 and salesforce.full_id(r["org_id"], "Organization"))
+        if not sound:
+            raise Problem(f"{path} line {line} is damaged or was cut short. Run list again.")
+        if r["org_id"] != org:
+            raise Problem(f"{path} line {line} was made for another Salesforce org. Run list again on this one.")
     approved = [(line, r) for line, r in rows if (r["approve"] or "").strip().lower() == "yes"]
     odd = sum(bool((r["approve"] or "").strip()) for _, r in rows) - len(approved)
     if odd:
@@ -66,17 +74,71 @@ def read_plan(path, org):
     return approved
 
 
+class Skip(Problem):
+    """The record isn't what the person approved any more, so it's left alone."""
+
+
+def same_text(a, b):
+    """Whether two names are the same, however a spreadsheet or a person typed them."""
+    def plain(text):
+        text = clean(text or "")
+        return (text[1:] if text[:1] == "'" else text).casefold()
+    return plain(a) == plain(b)
+
+
+def new_owner(sf, text):
+    """The active person a new_owner cell names. Salesforce would also accept a system user, so this has to refuse one."""
+    text = clean(text or "")
+    text = text[1:] if text[:1] == "'" else text  # added to keep a spreadsheet from running it
+    if not text:
+        raise Problem("new_owner is empty. Type a name, an email or a user id.")
+    fields = ["Name", "IsActive", "UserType"]
+    named = re.fullmatch(r"(.*?)\s*\((005\w+)\)", text)
+    uid = salesforce.full_id(named[2] if named else text, "User")
+    if uid:
+        found = sf.find("User", fields, "Id", [uid])
+        if found and named and not same_text(named[1], found[0]["Name"]):
+            raise Problem("The name in new_owner isn't the name that goes with its user id. Replace the whole cell with one of them.")
+    else:
+        found = list(jobs.by_id(u for f in ("Name", "Email", "Username") for u in sf.find("User", fields, f, [text])).values())
+    active = [u for u in found if jobs.works(u)]
+    if len(active) > 1:
+        raise Problem(f"new_owner matches {len(active)} active people. Use an email or a user id.")
+    if not active:
+        raise Problem("new_owner isn't an active person. The login is off, or it belongs to a system or a partner." if found else
+                      "new_owner matches nobody your Salesforce user can see.")
+    return active[0]
+
+
 class Move:
     """One approved row, checked against what Salesforce holds now."""
 
     def __init__(self, sf, row):
         self.id, self.kind = row["record_id"], salesforce.kind_of(row["record_id"])
-        self.row = sf.find(self.kind, ["Name", "OwnerId"], "Id", [self.id])[0]
-        self.old = sf.find("User", ["Name"], "Id", [self.row["OwnerId"]])[0]
-        self.new = sf.find("User", ["Name"], "Id", [row["new_owner"].split("(")[1].rstrip(")")])[0]
+        self.new = new_owner(sf, row["new_owner"])
+        found = sf.find(self.kind, ["Name", "OwnerId"] + ["IsClosed"] * (self.kind == "Opportunity"), "Id", [self.id])
+        if not found:
+            raise Skip("It was deleted, or you can't see it.")
+        self.row = found[0]
+        self.done = self.row["OwnerId"] == self.new["Id"]
+        if self.done:
+            return
+        if self.row["OwnerId"] != row["owner_id"]:
+            raise Skip("Since the plan was made someone else owns it now. Run list again.")
+        if self.row.get("IsClosed"):
+            raise Skip("The deal was closed since the plan was made.")
+        if not same_text(files.safe_cell(self.row["Name"]), row["name"]):
+            raise Skip("It has another name now than in the plan. Run list again.")
+        old = sf.find("User", ["Name", "IsActive", "UserType"], "Id", [self.row["OwnerId"]])
+        if not old:
+            raise Skip("You can't see who owns it now, so there is no telling whether they left.")
+        if not jobs.left(old[0]):
+            raise Skip("The person it belongs to can log in again.")
+        self.old = old[0]
 
     def __str__(self):
-        return clean(f"{self.row['Name']} ({self.id}): {self.old['Name']} -> {self.new['Name']}")
+        change = f"already with {self.new['Name']}" if self.done else f"{self.old['Name']} -> {self.new['Name']}"
+        return clean(f"{self.row['Name']} ({self.id}): {change}")
 
 
 def cmd_apply(args):
@@ -88,18 +150,48 @@ def cmd_apply(args):
     return dry_run(sf, approved)
 
 
+def place(line, row):
+    """How a row is named when something is wrong with it: no names, because people paste these lines into tickets."""
+    return f"Line {line}, {report.KIND[salesforce.kind_of(row['record_id'])]} {row['record_id']}"
+
+
+def once(approved, row):
+    """Refuse a record that is on two approved rows, because only one of them can be right."""
+    twice = sum(r["record_id"] == row["record_id"] for _, r in approved)
+    if twice > 1:
+        raise Problem(f"This record is on {twice} approved rows. Keep the yes on one of them.")
+
+
+def tally(count, kinds):
+    """The first count always, and the others if there are any."""
+    return ", ".join(f"{count[k]} {k}" for k in kinds if count[k] or k == kinds[0]) + "."
+
+
 def dry_run(sf, approved):
-    old = Counter()
-    for _, row in approved:
-        move = Move(sf, row)
-        print(move)
-        old[move.old["Name"]] += 1
+    count, old = Counter(), Counter()
+    for line, row in approved:
+        try:
+            once(approved, row)
+            move = Move(sf, row)
+            print(move)
+            count["already done" if move.done else "would move"] += 1
+            if not move.done:
+                old[move.old["Name"]] += 1
+        except Skip as e:
+            count["skipped"] += 1
+            print(f"{place(line, row)}: SKIPPED. {e}")
+        except Problem as e:
+            if e.stop or e.unsure:
+                raise
+            count["not possible"] += 1
+            print(f"{place(line, row)}: NOT POSSIBLE. {e}")
     print()
     for name, n in old.items():
         print(clean(f"Normally can't be undone, {report.count(n, 'record')}: {name}{report.OFF}"))
-    print(f"\nDry run. Nothing was written. {len(approved)} would move.")
-    print("If that is right, run the same command again with --write.")
-    return 0
+    print(f"\nDry run. Nothing was written. {tally(count, ('would move', 'already done', 'skipped', 'not possible'))}")
+    if count["would move"]:
+        print("If that is right, run the same command again with --write.")
+    return 1 if count["skipped"] or count["not possible"] else 0
 
 
 # --- command line --------------------------------------------------------------------------------------------
@@ -123,6 +215,8 @@ def main(argv=None):
         return args.run(args)
     except Problem as e:
         print(e, file=sys.stderr)
+    except OSError as e:
+        print(clean(f"Couldn't use {e.filename}: {e.strerror}" if e.filename else f"Couldn't read or save a file: {e}"), file=sys.stderr)
     return 1
 
 

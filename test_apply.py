@@ -1,4 +1,5 @@
 """Apply: only approved rows, only after a dry run, only the owner, and each one read back."""
+import os
 import unittest
 
 from crm_case import CrmCase
@@ -42,6 +43,134 @@ class DryRunTests(ApplyCase):
         for who, n in (("Ana Ortiz", "2 records"), ("Cy Hart", "1 record")):
             self.assertIn(f"Normally can't be undone, {n}: {who}'s login is off, and Salesforce refuses to give a record back to a login "
                           "that is off.", said)
+
+
+class CheckTests(ApplyCase):
+    """A row is left alone when the record isn't what the person approved any more."""
+
+    def left_alone(self, *words, row="Copper", kind="SKIPPED"):
+        self.apply()
+        self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
+        rid = self.acct if row == "Copper" else self.deal_id
+        line = next(x for x in self.out.splitlines() if rid in x)
+        self.assertRegex(line, rf"^Line \d, {'account' if row == 'Copper' else 'deal'} {rid}: {kind}\. ")
+        for w in words:
+            self.assertIn(w, line)
+        for private in ("Ana", "Bo", "Mia", "Cy", "Copper", "Renewal", "@", "005"):
+            self.assertNotIn(private, line, "no names or user ids in a line people may paste into a ticket")
+
+    def test_reassigned_by_hand_since(self):
+        self.approve()
+        self.org.get("Account", self.acct)["OwnerId"] = self.user("Cy")
+        self.left_alone("someone else owns it now")
+        self.assertIn("1 would move, 1 skipped", self.out)
+
+    def test_closed_renamed_deleted_or_hidden_since(self):
+        self.approve("Renewal")
+        deal = self.org.get("Opportunity", self.deal_id)
+        deal["IsClosed"] = True
+        self.left_alone("was closed", row="Renewal")
+        deal.update(IsClosed=False, Name="Renewal 2")
+        self.left_alone("another name now", row="Renewal")
+        deal.update(Name="Renewal", IsDeleted=True)
+        self.left_alone("deleted, or you can't see it", row="Renewal")
+        deal["IsDeleted"] = False
+        self.org.hide(self.deal_id)
+        self.left_alone("deleted, or you can't see it", row="Renewal")
+
+    def test_the_old_owner_came_back(self):
+        self.approve("Copper")
+        self.org.get("User", self.ana)["IsActive"] = True
+        self.left_alone("can log in again")
+        self.org.hide(self.ana)
+        self.left_alone("can't see")
+
+    def test_already_moved_to_that_person(self):
+        self.approve("Copper")
+        self.org.get("Account", self.acct)["OwnerId"] = self.mia
+        self.assertIn(f"Copper ({self.acct}): already with Mia Berg", self.apply())
+        self.assertIn("0 would move, 1 already done.", self.out)
+        self.assertEqual(self.code, 0)
+
+    def test_one_record_on_two_rows(self):
+        rows = self.approve("Copper")
+        self.write_plan(rows + [r for r in rows if r["name"] == "Copper"])
+        self.left_alone("on 2 approved rows", kind="NOT POSSIBLE")
+        self.assertIn("0 would move, 2 not possible", self.out)
+
+    def test_a_name_with_a_formula_or_odd_spaces_is_no_change(self):
+        self.org.get("Account", self.acct)["Name"] = "=Copper "
+        self.approve("'=Copper ")
+        self.assertIn("1 would move", self.apply())
+
+
+class NewOwnerTests(ApplyCase):
+    """The new_owner cell can be replaced with a name, an email, a username or an id. It has to be one active person."""
+
+    def chosen(self, text):
+        self.approve("Copper", new_owner=text)
+        self.apply()
+        return self.out.splitlines()[0]
+
+    def test_ways_to_name_someone(self):
+        self.org.get("User", self.bo)["Username"] = "bo.diaz@demo.example.prod"
+        for text in ("Bo Diaz", "  bo  diaz ", "BO@demo.example", "bo.diaz@demo.example.prod", self.bo, self.bo[:15], f"Bo Diaz ({self.bo})"):
+            with self.subTest(text=text):
+                self.assertTrue(self.chosen(text).endswith("Ana Ortiz -> Bo Diaz"), self.out)
+
+    def refused(self, text, why):
+        line = self.chosen(text)
+        self.assertIn("NOT POSSIBLE. ", line)
+        self.assertIn(why, line)
+        self.assertEqual(self.code, 1)
+        self.assertNotIn("005", line)
+
+    def test_who_is_refused(self):
+        robot = self.user("Robot", UserType="AutomatedProcess")  # Salesforce itself would accept this one
+        self.user("Bo Diaz")
+        for text, why in (("", "new_owner is empty"), ("  ", "new_owner is empty"), (robot, "isn't an active person"), ("Robot", "isn't an active person"),
+                          (self.ana, "isn't an active person"), ("Ana Ortiz", "isn't an active person"), ("Nobody", "nobody"),
+                          (self.org.new_id("User"), "nobody"), ("Bo Diaz", "2 active people"), (f"Mia Berg ({self.bo})", "isn't the name"),
+                          (f"Mia Berg ({self.mia[:-3]}AAX)", "nobody"), (self.acct, "nobody")):
+            with self.subTest(text=text):
+                self.refused(text, why)
+
+    def test_a_name_shared_with_someone_who_left_is_fine(self):
+        self.gone("Bo Diaz")
+        self.assertTrue(self.chosen("Bo Diaz").endswith("Ana Ortiz -> Bo Diaz"), self.out)
+
+    def test_a_suggested_name_that_starts_like_a_formula(self):
+        self.org.get("User", self.mia)["Name"] = "@mia"
+        self.approve("Copper")
+        self.assertIn("-> @mia", self.apply())
+
+
+class PlanFileTests(ApplyCase):
+    def refused(self, *words):
+        self.apply()
+        self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
+        for w in words:
+            self.assertIn(w, self.out)
+
+    def test_a_plan_from_another_org(self):
+        rows = self.approve()
+        rows[0]["org_id"] = self.org.new_id("Organization")
+        self.write_plan(rows)
+        self.refused("line 2", "another Salesforce org")
+
+    def test_a_damaged_or_cut_row_refuses_the_whole_plan(self):
+        rows = self.approve()
+        for column, bad in (("record_id", "001/../x"), ("record_id", self.bo), ("owner_id", "x"), ("org_id", ""), ("plan_id", "")):
+            with self.subTest(column=column):
+                self.write_plan([rows[0], {**rows[1], column: bad}])
+                self.refused("line 3", "Run list again")
+
+    def test_a_file_that_is_not_a_plan(self):
+        self.list()
+        self.write_plan([{"approve": "yes", "name": "x"}])
+        self.refused("column")
+        os.unlink(self.path("c/owner_plan.csv"))
+        self.refused("owner_plan.csv")
 
 
 if __name__ == "__main__":
