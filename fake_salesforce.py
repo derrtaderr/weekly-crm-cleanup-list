@@ -12,9 +12,13 @@ import re
 import socket
 import threading
 import urllib.parse
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape
 
 API = "/services/data/v68.0"
+SOAP = "/services/Soap/u/68.0"
+NS = "urn:partner.soap.sforce.com"
 PREFIX = {"Account": "001", "Contact": "003", "User": "005", "Opportunity": "006", "Lead": "00Q", "Task": "00T",
           "Organization": "00D"}
 OWNED = {"OwnerId": None, "CreatedDate": None, "IsDeleted": False}
@@ -203,6 +207,11 @@ def fold(v):
     return v.lower() if isinstance(v, str) else v
 
 
+def envelope(inner):
+    return ('<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+            f'xmlns:sf="urn:fault.partner.soap.sforce.com" xmlns="{NS}"><soapenv:Body>{inner}</soapenv:Body></soapenv:Envelope>')
+
+
 # --- the server ----------------------------------------------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
@@ -222,10 +231,12 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         with fake.lock:
             status, out = self.work(body)
-        self.reply(status, out)
+        self.reply(status, out, "text/xml; charset=UTF-8" if self.path == SOAP else "application/json")
 
     def work(self, body):
         fake = self.server.fake
+        if self.path == SOAP:
+            return fake.who(body)
         try:
             if self.headers.get("Authorization") != f"Bearer {fake.org.token}":
                 raise ApiError(401, "INVALID_SESSION_ID", "Session expired or invalid")
@@ -297,6 +308,14 @@ class FakeSalesforce:
             if not owner["IsActive"] and not self.org.allow_inactive_owners:
                 raise ApiError(400, "INACTIVE_OWNER_OR_USER", f"operation performed with inactive user [{owner['Id']}] as owner of {kind.lower()}")
         row.update(values)
+
+    def who(self, body):
+        """The one SOAP call the tool makes, getUserInfo."""
+        if ET.fromstring(body).findtext(f".//{{{NS}}}sessionId") != self.org.token:
+            return 500, envelope("<soapenv:Fault><faultcode>sf:INVALID_SESSION_ID</faultcode><faultstring>INVALID_SESSION_ID: Invalid "
+                                 "Session ID found in SessionHeader</faultstring></soapenv:Fault>")
+        return 200, envelope(f"<getUserInfoResponse><result><organizationId>{self.org.id}</organizationId><organizationName>"
+                             f"{escape(self.org.name)}</organizationName><userId>{self.org.user_id}</userId></result></getUserInfoResponse>")
 
     def page(self, key, start):
         rows, end = self.cursors[key], start + self.page_size
