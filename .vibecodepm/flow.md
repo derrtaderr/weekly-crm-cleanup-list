@@ -46,14 +46,17 @@ success_window: the second weekly list shows at least one item as fixed
 | Already done | A second run, or someone did it by hand |
 | Skipped | "SKIPPED" and what changed since the plan was made |
 | Not done | "NOT DONE" and one plain reason. The other rows still run |
-| Unknown | "UNKNOWN" and when to run it again. The run stops |
+| Unknown | "UNKNOWN" and the time to run it again. The run stops |
+| Some owners are hidden | How many records couldn't be checked, and "Nothing found in what could be checked." if that leaves none |
 
 ## Recovery
 
 | What went wrong | Way back |
 |---|---|
 | Token ran out, or request limit used up | The run stops. Fix it, then run the same command again |
-| The plan changed after the dry run | `--write` refuses. Do the dry run again |
+| The plan, or who a name stands for, changed after the dry run | `--write` refuses. Do the dry run again |
+| An unfinished write to a record nobody can see | "UNKNOWN" for that record. The other rows go on |
+| Someone typed into last week's files | They are kept under a new name |
 | Wrong org, wrong file, damaged row | Refused before anything is written |
 | No clear answer to a write | Wait until the time it names and run the same command again |
 | Stopped halfway | Run the same command again. The undo record is completed first |

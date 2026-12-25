@@ -53,27 +53,39 @@ Measured on a developer org on 2026-12-24, REST, API 68.0:
   inactive user [their id] as owner of opportunity" (or "account"). The owner stays as it was. **So undoing an owner
   change normally fails**, and the plan and the dry run say so per person before anyone approves.
 - Taking a record from a user whose login is off works, and so does changing another field while the owner is off.
+- `PATCH` of an owner on an account and a deal was accepted, and the tool read the new owner back.
+- With the old owner's login on again, `undo` gave the record back.
+- `/queryAll` returns a deleted account with `IsDeleted = true`, and a merged one with `IsDeleted = true` and its `MasterRecordId`.
+- `totalSize` counts the rows of all pages: it was 271 with a first page of 200.
+- `LastActivityDate` is null when nothing was ever logged.
+- `UserLogin.IsFrozen` can be read by an admin. A frozen user still has `IsActive = true`. Some users have no `UserLogin` row.
 
 **Assumed, not measured.** The stand-in is built on these, and they need a check on a live org:
 
 | Assumption | Where it matters |
 |---|---|
 | With the org setting and the "Update Records with Inactive Owners" permission on, a record can be given back to a user whose login is off | `undo` |
-| `PATCH` on an account or deal answers 204 with an empty body | `apply`, `undo` |
-| `/queryAll` returns deleted and merged records with `IsDeleted = true`, while they are in the recycle bin | what is called fixed |
-| A `query` answer always has `totalSize` and `done`, and the rows add up to `totalSize` | every read |
-| `LastActivityDate` is blank when nothing was ever logged | stale deals |
+| A user who may not read `UserLogin` gets a permission error or no rows | who is suggested |
+| A user with few permissions gets an error or fewer rows, never a wrong value | every read |
+| A merged or deleted record keeps its `OwnerId` in `/queryAll` | settling an unfinished write |
+| Manual sharing and account teams may be removed when the owner changes | the README names it as a limit |
 
 ## Decisions
 
 **1. Who left.** A user with `IsActive = false` and `UserType = 'Standard'` who owns an open deal or an account. Inactive
-system, partner and customer logins are not people who left. A login that is only frozen still counts as active.
+system, partner and customer logins are not people who left. A login that is only frozen still counts as active, so its records
+are not handed over in this version.
+
+**Who can be given a record.** An active Standard user whose login isn't frozen. Admins often freeze a login some time before they
+switch it off. This holds for every suggestion and for a name typed into the plan. A user with no `UserLogin` row is not
+known to be frozen. If this user may not read `UserLogin`, or gets no rows, the list and the dry run say that frozen logins couldn't be
+checked. Any other failure of that read stops the run.
 
 **2. Suggested owner of a deal.** The account's owner, if that is an active Standard user. If not, the first active Standard
 user up the manager chain of the person who left. If there is none, blank.
 
 **3. Suggested owner of an account.** If its open deals have exactly one active Standard user among their owners, that
-person. Open deals owned by people who left don't count either way. If not, the manager chain, then blank.
+person. Open deals owned by people who can't be given a record don't count either way. If not, the manager chain, then blank.
 
 There is never a default owner. Blank means a person decides. Every suggestion comes with its reason.
 
@@ -94,8 +106,9 @@ not six pairs.
 - A domain that many companies share (linkedin.com, sites.google.com and others in `SHARED_SITES`) counts as no website.
 
 **6. New, still open, fixed.** The last run is kept in `last_run.json`. An item that is gone from the list is called
-fixed only when its record was read and no longer has the problem, or Salesforce says it was deleted. If the
-record can't be read, the item goes under "can't tell" and is kept for 30 days. If any read fails or comes up short, the run stops, and no file is
+fixed only when its record was read and no longer has the problem, or Salesforce says it was deleted. A record of someone who left
+is fixed when a person who can be given records owns it. If it went to another login, or can't be read, the item goes under "can't tell"
+with the reason and is kept for 30 days. If any read fails or comes up short, the run stops, and no file is
 changed.
 
 A problem is tracked even when it shows in another place. If the owner of a stale deal leaves, the deal moves to job 1,
@@ -104,22 +117,30 @@ and its past close date isn't called fixed.
 **7. The plan.** `owner_plan.csv` has one row per record under job 1. The `new_owner` cell holds a name and a user id. To
 choose someone else, replace the cell with a name, an email, a username or a user id. Only the word `yes` in `approve` counts.
 
-**8. Apply.** Without `--write`, it checks every approved row against Salesforce and shows what it would do. `--write` works only
-if a dry run has shown exactly these approved rows. If the rows changed since, it asks for a new dry run.
+`list` replaces last week's plan and `left_behind.csv`. `last_run.json` holds a digest of what the tool wrote in them. If a file holds anything
+else, or there is no digest, it is kept under a new name first. `list` accepts every form of the plan that `apply` accepts.
+
+**8. Apply.** Without `--write`, it checks every approved row against Salesforce and shows what it would do. The dry run saves the moves it
+showed: record, old owner and new owner, by id. `--write` works only on the same approved rows, and makes only those moves. A row that was
+skipped or refused in the dry run, or that means another person now, needs a new dry run. A new owner chosen by hand is shown with an email.
 
 Right before each write the record is read again. A row is skipped when the record has another owner, was
 closed, was renamed, was deleted or can't be seen, or when its old owner can log in again. A new owner who isn't an active Standard
 user is refused. The write sends `OwnerId` and nothing else.
 
 After the write the record is read back. "Moved and checked" means the new owner shows, and the deal's stage, amount and
-close date are what they were. For an account, its open deals still have the owners they had.
+close date are what they were. For an account, its open deals still have the owners they had. Nothing else is watched. `undo` reads back the same.
 
 **9. The undo record.** One line is forced to disk before each write and one after it. It holds ids only. The states are
-`writing`, `not written`, `done`, `undoing`, `kept` (giving it back didn't work) and `undone`. Lost answers, unfinished runs, other people's runs, damaged files and
+`writing`, `not written`, `done`, `undoing`, `kept` (giving it back didn't work) and `undone`. Lost answers, unfinished runs, damaged files and
 two runs at once are handled as in `funnel-leak-report`.
 
 If a write got no clear answer and the change isn't there, the run stops and says `UNKNOWN`. Nothing is written until
 the change is found or 10 minutes have passed. Salesforce ends any transaction by then.
+
+An unfinished write is settled by looking at the owner. Any user who can see the record can do that. If the record was deleted or merged, the
+owner is read from the recycle bin. If it can't be read at all after 10 minutes, only that record is held up. The other rows and later
+plans go on.
 
 **10. Undo.** Undo is a write too, so it has a dry run, needs `--write`, and records an intent first. It covers the changes of the
 last plan. `--all` covers every plan in the file, and `--only` picks records by id. A weekly file fills up over time, and
@@ -144,6 +165,8 @@ The token goes only to `SF_INSTANCE_URL`, only over https, and redirects are ref
 - **Accounts under one parent.** The design skips parent and child. Two subsidiaries on one domain are just as
   deliberate, so they are skipped too unless they have the same name.
 - **`--write` insists on the dry run.** The design says "only after a dry run is shown". This enforces it.
+- **"Fixed" also needs a person.** A record that went to a system login is under "can't tell".
+- **Frozen logins are never suggested.** The design doesn't mention them.
 - **Undo covers the last plan** unless told otherwise. The design doesn't say.
 - **A person who left and owns only contacts, leads or tasks isn't listed.** That is the design's rule. It means they
   drop off the list once their deals and accounts are moved. `apply` and the README say so.
@@ -157,6 +180,13 @@ The token goes only to `SF_INSTANCE_URL`, only over https, and redirects are ref
   their change would be overwritten.
 - If someone moves a record away and back to the same new owner by hand, undo can't tell and gives it back to the old owner.
 - A write that finishes more than 10 minutes after its answer was lost could still land after the tool has moved on.
+
+## Open follow-ups
+
+- `totalSize` is not compared between pages. If page 1 said 5 rows and page 2 said 4, a read of 4 rows would be accepted. Nothing shows that
+  Salesforce does this.
+- The website `www.com` is read as `com`.
+- There is no list of logins to leave out, so an integration with an ordinary login has to be spotted by a person.
 
 ## Checks
 
