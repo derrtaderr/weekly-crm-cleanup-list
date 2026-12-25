@@ -1,11 +1,15 @@
 """Shared setup for the tests: a stand-in Salesforce, its settings and a temp folder."""
+import contextlib
+import csv
 import datetime as dt
+import io
 import os
 import shutil
 import tempfile
 import unittest
 from unittest import mock
 
+import cleanup
 import fake_salesforce as fs
 import jobs
 import salesforce
@@ -42,3 +46,23 @@ class CrmCase(unittest.TestCase):
 
     def read(self):
         return jobs.Crm(salesforce.connect(), TODAY)
+
+    def run_cmd(self, *argv):
+        """Run a command. Returns (exit code, everything it printed)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cleanup.main([str(a) for a in argv])
+        self.assertNotIn(self.org.token, out.getvalue(), "the token was printed")
+        return code, out.getvalue()
+
+    def list(self, today=TODAY):
+        self.code, self.out = self.run_cmd("list", "--out", self.path("c"), "--today", today)
+        return self.out
+
+    def text(self, name):
+        with open(self.path(f"c/{name}"), encoding="utf-8-sig") as f:
+            return f.read()
+
+    def rows(self, name="owner_plan.csv"):
+        with open(self.path(f"c/{name}"), newline="", encoding="utf-8-sig") as f:
+            return list(csv.DictReader(f))
