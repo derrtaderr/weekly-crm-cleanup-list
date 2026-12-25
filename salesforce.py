@@ -33,6 +33,13 @@ class Problem(Exception):
         self.stop, self.unsure = stop, unsure
 
 
+class Unknown(Problem):
+    """A write that may or may not have happened, or may still happen. Nothing more is written until that is settled."""
+
+    def __init__(self, text):
+        super().__init__(text, stop=True, unsure=True)
+
+
 def clean(text):
     """One line, without control or invisible characters, so CRM text can't touch the terminal."""
     text = re.sub(r"\s+", " ", str(text))

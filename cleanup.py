@@ -22,7 +22,8 @@ import jobs
 import report
 import salesforce
 import weekly
-from salesforce import Problem, clean
+from salesforce import Problem, Unknown, clean
+from undo_record import UndoLog
 
 
 def cmd_list(args):
@@ -146,14 +147,19 @@ class Move:
 
 def cmd_apply(args):
     sf = salesforce.connect()
-    approved = read_plan(args.plan, sf.whoami()["org"])
+    me = sf.whoami()
+    approved = read_plan(args.plan, me["org"])
     if not approved:
         print("No rows are approved, so there is nothing to do.")
         return 0
     if args.write:
         if not was_shown(args.plan, approved):
             raise Problem("No dry run has shown exactly these approved rows yet. Run apply without --write first and read it.")
-        return write_rows(sf, approved)
+        log = UndoLog(args.undo_file or os.path.join(os.path.dirname(args.plan), "undo.jsonl"), me["org"])
+        try:
+            return write_rows(sf, log, me["user"], approved)
+        finally:
+            log.close()
     code = dry_run(sf, approved)
     files.save(f"{args.plan}.shown", fingerprint(approved) + "\n")
     return code
@@ -216,7 +222,7 @@ def dry_run(sf, approved):
 
 
 WATCHED = {"StageName": "stage", "Amount": "amount", "CloseDate": "close date"}
-KINDS = ("moved", "not checked", "already done", "skipped", "not done")
+KINDS = ("moved", "not checked", "unknown", "already done", "skipped", "not done")
 
 
 class Before:
@@ -243,14 +249,26 @@ class Before:
         return out + ([f"{moved} of its open deals changed owner too"] if moved else [])
 
 
-def move_row(sf, move):
+def move_row(sf, log, move, **who):
     """Write one checked row and read it back. Returns what happened, as a kind to count and words to print."""
     before = Before(sf, move.kind, move.id)
     if not before.record or before.record["OwnerId"] != move.old["Id"]:
         raise Skip("It changed while it was being checked. Run list again.")
-    sf.set_owner(move.kind, move.id, move.new["Id"])
+    entry = log.start(record=move.id, old=move.old["Id"], new=move.new["Id"], **who)
+    try:
+        sf.set_owner(move.kind, move.id, move.new["Id"])
+    except Problem:
+        log.write(entry, state="not written")
+        raise
+    try:
+        log.write(entry, state="done")
+    except Problem as e:
+        raise Unknown(f"Salesforce made the change, but it isn't in the undo record. {e} Run the same command again once that is fixed. "
+                      "It looks before it writes.") from None
     try:
         wrong = before.wrong(move.new["Id"])
+        if not wrong:
+            log.write(entry, verified=True)
     except Problem as e:
         wrong = [str(e).rstrip(".")]
     if wrong:
@@ -258,7 +276,7 @@ def move_row(sf, move):
     return "moved", "Moved and checked."
 
 
-def write_rows(sf, approved):
+def write_rows(sf, log, user, approved):
     count = Counter()
     for i, (line, row) in enumerate(approved):
         stop = False
@@ -268,10 +286,12 @@ def write_rows(sf, approved):
             if move.done:
                 kind, words = "already done", f"{move}."
             else:
-                kind, words = move_row(sf, move)
+                kind, words = move_row(sf, log, move, user=user, plan=row["plan_id"])
                 words = f"{move}. {words}" if kind == "moved" else f"{place(line, row)}: {words}"
         except Skip as e:
             kind, words = "skipped", f"{place(line, row)}: SKIPPED. {e}"
+        except Unknown as e:
+            kind, words, stop = "unknown", f"{place(line, row)}: UNKNOWN. {e}", True
         except Problem as e:
             kind, words, stop = "not done", f"{place(line, row)}: NOT DONE. {e}", e.stop
         count[kind] += 1
@@ -283,6 +303,8 @@ def write_rows(sf, approved):
     print(f"\n{tally(count, KINDS)}")
     if count["moved"] or count["not checked"]:
         print("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.")
+    if log.entries:
+        print(f"Undo record: {log.path}")
     return 1 if set(count) - {"moved", "already done"} else 0
 
 
@@ -298,6 +320,7 @@ def parser():
     c = sub.add_parser("apply", help="show what the rows you approved would change. With --write, change it")
     c.add_argument("plan", metavar="PLAN.csv")
     c.add_argument("--write", action="store_true", help="change the owners in Salesforce")
+    c.add_argument("--undo-file", metavar="FILE", help="where to keep the undo record (default: undo.jsonl next to the plan)")
     c.set_defaults(run=cmd_apply)
     return p
 
