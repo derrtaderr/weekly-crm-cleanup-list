@@ -7,7 +7,10 @@ Standard library only. It reads the address from SF_INSTANCE_URL and an access t
     python3 cleanup.py apply cleanup/owner_plan.csv
 """
 import argparse
+import contextlib
 import datetime as dt
+import hashlib
+import json
 import os
 import re
 import sys
@@ -147,7 +150,25 @@ def cmd_apply(args):
     if not approved:
         print("No rows are approved, so there is nothing to do.")
         return 0
-    return write_rows(sf, approved) if args.write else dry_run(sf, approved)
+    if args.write:
+        if not was_shown(args.plan, approved):
+            raise Problem("No dry run has shown exactly these approved rows yet. Run apply without --write first and read it.")
+        return write_rows(sf, approved)
+    code = dry_run(sf, approved)
+    files.save(f"{args.plan}.shown", fingerprint(approved) + "\n")
+    return code
+
+
+def fingerprint(approved):
+    """What a dry run showed: which records go to whom."""
+    seen = sorted([r[c] for c in ("plan_id", "record_id", "owner_id", "new_owner")] for _, r in approved)
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
+
+
+def was_shown(plan, approved):
+    with contextlib.suppress(FileNotFoundError), open(f"{plan}.shown", encoding="utf-8") as f:
+        return f.read().strip() == fingerprint(approved)
+    return False
 
 
 def place(line, row):
