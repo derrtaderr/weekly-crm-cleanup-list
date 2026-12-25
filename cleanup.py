@@ -61,8 +61,8 @@ def cmd_list(args):
     weekly.save(out["last_run.json"], me["org"], args.today, change, wrote)
     print(f"Read {out['list.md']}")
     if crm.handovers():
-        if not crm.frozen_known:
-            print(report.FROZEN)
+        for line in report.not_known(h.new for h in crm.handovers()):
+            print(line)
         plan = out["owner_plan.csv"]
         print(f"To give records a new owner, type yes next to them in {plan}. Then run:\npython3 cleanup.py apply {shlex.quote(plan)}")
     return 0
@@ -148,11 +148,11 @@ def new_owner(sf, text):
         raise Problem(f"new_owner matches {len(active)} active people. Use an email or a user id.")
     if not active:
         raise Problem(f"new_owner is {jobs.why_not(found[0])}." if found else "new_owner matches nobody your Salesforce user can see.")
-    stopped = jobs.frozen(sf, {active[0]["Id"]})
+    stopped, unsure = jobs.frozen(sf, {active[0]["Id"]})
     if stopped:
         raise Problem(f"new_owner is {jobs.why_not({**active[0], 'Frozen': True})}.")
     # Chosen by hand, so show which person with this name it is.
-    return {**active[0], "frozen_known": stopped is not None, "shown": active[0]["Name"] if named else f"{active[0]['Name']}, {active[0]['Email'] or active[0]['Username']}"}
+    return {**active[0], "unsure": bool(unsure), "shown": active[0]["Name"] if named else f"{active[0]['Name']}, {active[0]['Email'] or active[0]['Username']}"}
 
 
 class Move:
@@ -251,7 +251,7 @@ def tally(count, kinds):
 
 def dry_run(sf, approved):
     """Show what would happen. Returns the exit code and the moves that were shown."""
-    count, old, moves, frozen_known = Counter(), Counter(), [], True
+    count, old, moves, new = Counter(), Counter(), [], []
     for line, row in approved:
         try:
             once(approved, row)
@@ -261,7 +261,7 @@ def dry_run(sf, approved):
             if not move.done:
                 old[move.old["Name"]] += 1
                 moves.append(move.ids())
-                frozen_known = frozen_known and move.new["frozen_known"]
+                new.append(move.new)
         except Skip as e:
             count["skipped"] += 1
             print(f"{place(line, row)}: SKIPPED. {e}")
@@ -273,8 +273,8 @@ def dry_run(sf, approved):
     print()
     for name, n in old.items():
         print(clean(f"Normally can't be undone, {report.count(n, 'record')}: {name}{report.OFF}"))
-    if not frozen_known:
-        print(report.FROZEN.replace("suggested", "new"))
+    for line in report.not_known(new):
+        print(line)
     print(f"\nDry run. Nothing was written. {tally(count, ('would move', 'already done', 'skipped', 'not possible'))}")
     if count["would move"]:
         print("If that is right, run the same command again with --write.")

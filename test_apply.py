@@ -159,11 +159,13 @@ class NewOwnerTests(ApplyCase):
         self.assertEqual((self.code, self.fake.writes), (1, []))
         self.assertIn("NOT DONE. new_owner is someone whose login is frozen.", self.out)
 
-    def test_the_dry_run_says_when_frozen_logins_could_not_be_checked(self):
-        self.approve("Copper")
-        self.assertNotIn("Frozen", self.apply())
+    def test_the_dry_run_names_the_new_owners_whose_login_could_not_be_checked(self):
+        self.approve()
+        self.assertNotIn("frozen", self.apply())
+        self.org.delete("UserLogin", next(r["Id"] for r in self.org.all("UserLogin") if r["UserId"] == self.mia), purge=True)
+        self.assertIn("\nCouldn't check whether this login is frozen: Mia Berg. Someone with a frozen login may be about to leave.\n", self.apply())
         self.org.no_access.add("UserLogin")
-        self.assertIn("Frozen logins couldn't be checked, so a new owner may be someone who is about to leave.", self.apply())
+        self.assertIn("\nCouldn't check whether these logins are frozen: Bo Diaz, Mia Berg. ", self.apply())
         self.assertEqual(self.code, 0)
 
     def test_a_name_with_two_spaces_or_accents_typed_another_way(self):

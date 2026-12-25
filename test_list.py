@@ -362,7 +362,6 @@ class FrozenLoginTests(CrmCase):
         self.assertEqual(self.suggested("Opportunity"), "Vera")
         self.org.freeze(self.vera)
         self.assertIsNone(self.suggested("Opportunity"))
-        self.assertTrue(self.crm.frozen_known)
 
     def test_deals_of_a_frozen_person_point_to_nobody(self):
         self.deal("Renewal", self.account("Harbor", self.ana), self.bo)
@@ -375,26 +374,48 @@ class FrozenLoginTests(CrmCase):
         self.org.freeze(self.bo)
         self.assertEqual(self.read().handovers(), [])
 
-    def test_a_user_without_a_row_is_not_known_to_be_frozen(self):
-        self.account("Harbor", self.ana)
-        for login in [r for r in self.org.all("UserLogin") if r["UserId"] == self.mia]:
+    LINE = "Couldn't check whether {} is frozen: {}. Someone with a frozen login may be about to leave."
+
+    def no_row(self, *users):
+        for login in [r for r in self.org.all("UserLogin") if r["UserId"] in users]:
             self.org.delete("UserLogin", login["Id"], purge=True)
-        self.assertEqual(self.suggested("Account"), "Mia")
+
+    def said(self):
+        """What the terminal and section 1 of the list say about frozen logins."""
+        out = self.list()
+        self.assertEqual(self.code, 0, out)
+        both = [[line for line in text.splitlines() if "frozen" in line.casefold()] for text in (out, self.text("list.md").split("\n## ")[1])]
+        self.assertEqual(*both)
+        return both[0]
+
+    def test_a_suggested_owner_without_a_row_is_named(self):
+        self.account("Harbor", self.ana)
+        self.no_row(self.mia)
+        self.assertEqual(self.suggested("Account"), "Mia", "a missing row is normal and doesn't say someone is frozen")
+        self.assertEqual(self.said(), [self.LINE.format("this login", "Mia")])
+
+    def test_someone_who_is_not_suggested_is_not_named(self):
+        self.account("Harbor", self.ana)
+        self.account("Copper", self.bo)
+        self.no_row(self.bo, self.vera)
+        self.assertEqual(self.said(), [])
 
     def test_a_refused_or_empty_answer_is_carried_on_with_and_said(self):
         self.account("Harbor", self.ana)
+        self.deal("Renewal", self.account("Copper", self.bo), self.ana)
 
         def empty():
             self.org.no_access.clear()
             self.org.tables["UserLogin"].clear()
         for deny in (lambda: self.org.no_access.add("UserLogin"), empty):
             deny()
-            self.assertEqual(self.suggested("Account"), "Mia")
-            self.assertFalse(self.crm.frozen_known)
-            said = self.list()
-            for text in (said, self.text("list.md")):
-                self.assertIn("Frozen logins couldn't be checked, so a suggested owner may be someone who is about to leave.", text)
-            self.assertEqual(self.code, 0)
+            self.assertEqual(self.said(), [self.LINE.format("these logins", "Bo, Mia").replace(" is ", " are ")])
+
+    def test_many_people_are_counted(self):
+        self.org.no_access.add("UserLogin")
+        for i in range(7):
+            self.deal(f"D{i}", self.account(f"A{i}", self.user(f"P{i}")), self.ana)
+        self.assertEqual(self.said(), [self.LINE.format("these logins", "P0, P1, P2, P3, P4, and 2 more").replace(" is ", " are ")])
 
     def test_any_other_failure_stops_the_run(self):
         self.account("Harbor", self.ana)
@@ -405,10 +426,10 @@ class FrozenLoginTests(CrmCase):
 
     def test_it_is_not_mentioned_when_it_could_be_checked_or_nobody_left(self):
         self.account("Harbor", self.ana)
-        self.assertNotIn("Frozen", self.list() + self.text("list.md"))
+        self.assertEqual(self.said(), [])
         self.org.tables["Account"].clear()
         self.org.no_access.add("UserLogin")
-        self.assertNotIn("Frozen", self.list() + self.text("list.md"))
+        self.assertEqual(self.said(), [])
 
 
 class SpeedTests(unittest.TestCase):
