@@ -53,5 +53,20 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn("abc", self.refused("https://x.my.salesforce.com", "abc\r\nX-Evil: 1"))
 
 
+class IdTests(unittest.TestCase):
+    def test_short_ids_from_reports_become_full_ids(self):
+        # The example Salesforce uses in its own docs for 15 and 18 character ids.
+        self.assertEqual(sf.full_id("001A0000006Vm9r", "Account"), "001A0000006Vm9rIAC")
+        self.assertEqual(sf.full_id(" 001A0000006Vm9rIAC ", "Account"), "001A0000006Vm9rIAC")
+
+    def test_anything_else_is_refused(self):
+        for bad in ("", None, "12345", "001A0000006Vm9rAAA", "006A0000006Vm9r", "001A0000006Vm9' OR", "001A0000006Vm9r/../x"):
+            self.assertIsNone(sf.full_id(bad, "Account"), bad)
+
+    def test_the_kind_of_record_can_be_read_off_an_id(self):
+        self.assertEqual([sf.kind_of(i) for i in ("001A0000006Vm9rIAC", "006000001000001AAA", "005000001000001AAA", "", None)],
+                         ["Account", "Opportunity", "User", None, None])
+
+
 if __name__ == "__main__":
     unittest.main()

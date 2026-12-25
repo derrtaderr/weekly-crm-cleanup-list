@@ -8,6 +8,7 @@ import re
 import unicodedata
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
+PREFIX = {"Account": "001", "Contact": "003", "User": "005", "Opportunity": "006", "Organization": "00D"}
 
 
 class Problem(Exception):
@@ -26,6 +27,25 @@ def clean(text):
     """One line, without control or invisible characters, so CRM text can't touch the terminal."""
     text = re.sub(r"\s+", " ", str(text))
     return "".join(c for c in text if unicodedata.category(c)[0] != "C").strip()
+
+
+def full_id(value, kind):
+    """The 18-character form of a Salesforce id, or None if it isn't an id of that kind.
+
+    Reports export 15-character ids. The last three characters are a check on the first 15.
+    """
+    v = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Z0-5]{3})?", v) or not v.startswith(PREFIX[kind]):
+        return None
+    check = ""
+    for i in (0, 5, 10):
+        check += "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"[sum(1 << k for k, c in enumerate(v[i:i + 5]) if c.isupper())]
+    return v[:15] + check if v[15:] in ("", check) else None
+
+
+def kind_of(value):
+    """Which kind of record an id belongs to, or None if it isn't an id this tool knows."""
+    return next((kind for kind in PREFIX if full_id(value, kind)), None)
 
 
 class Salesforce:
