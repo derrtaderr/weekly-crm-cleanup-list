@@ -290,5 +290,40 @@ class UndoReadBackTests(UndoCase):
             self.assertEqual(self.code, 0, self.out)
 
 
+class SideEffectTests(UndoCase):
+    """Undo is watched like apply: the owner, a deal's stage, amount and close date, and who owns an account's open deals."""
+
+    def setUp(self):
+        super().setUp()
+        self.allow()
+
+    def undone_with(self, rid, change, words):
+        real = self.fake.change
+        self.fake.change = lambda *args: real(*args) or change()
+        said = self.undo("--write", "--only", rid)
+        self.assertEqual((self.code, self.owner(rid), self.state(rid)), (1, self.ana, ["undone"]), said)
+        self.assertIn(f"{rid}: UNDONE BUT NOT CHECKED: {words}. Automation in your org may have done this. Look at the record.", said)
+        self.assertIn("0 undone, 1 not checked.", said)
+
+    def test_automation_that_moves_an_accounts_open_deals(self):
+        side = self.deal("Side deal", self.acct, self.bo)
+        self.undone_with(self.acct, lambda: self.org.get("Opportunity", side).update(OwnerId=self.ana), "1 of its open deals changed owner too")
+
+    def test_automation_that_changes_the_deal(self):
+        self.undone_with(self.deal_id, lambda: self.org.get("Opportunity", self.deal_id).update(Amount=1.0), "its amount changed")
+
+    def test_a_deal_closed_while_it_was_being_checked(self):
+        real = self.fake.rest
+
+        def rest(method, path, body):
+            out = real(method, path, body)
+            if "FROM+User" in path:
+                self.org.get("Opportunity", self.deal_id)["IsClosed"] = True
+            return out
+        self.fake.rest = rest
+        said = self.undo("--write", "--only", self.deal_id)
+        self.assertEqual((self.code, self.fake.writes, self.state(self.deal_id)), (1, [], ["done"]), said)
+
+
 if __name__ == "__main__":
     unittest.main()
