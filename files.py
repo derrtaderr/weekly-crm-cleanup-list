@@ -11,6 +11,10 @@ import re
 from salesforce import Problem
 
 
+class WrongFile(Problem):
+    """A file that wasn't made by this tool."""
+
+
 def safe_cell(value):
     """A CSV cell a spreadsheet will show as text, never run as a formula."""
     text = "" if value is None else str(value)
@@ -50,23 +54,26 @@ def read_csv(path, needs, hint):
     with open(path, newline="", encoding="utf-8-sig") as f:
         try:
             header = f.readline()
+            if "\0" in header:  # UTF-16 without a mark at the start
+                raise other_format(path)
             f.seek(0)
             reader = csv.DictReader(f, delimiter=max(",;\t", key=header.count))  # Excel uses ; in much of Europe
             missing = [c for c in needs if c not in (reader.fieldnames or [])]
             if missing:
-                raise Problem(f"{path} has no {missing[0]} column. {hint}")
+                raise WrongFile(f"{path} has no {missing[0]} column. {hint}")
             return [(reader.line_num, row) for row in reader
                     if any((v if isinstance(v, str) else "".join(v or ())).strip() for v in row.values())]
         except UnicodeDecodeError:
-            raise Problem(f"{path} was saved in an older text format. Save it again as CSV UTF-8.") from None
+            raise other_format(path) from None
+
+
+def other_format(path):
+    return Problem(f"{path} was saved in another text format. Save it again as CSV UTF-8.")
 
 
 def ours(path, start):
-    """Whether a file isn't there yet, or starts the way this tool starts it, so it may be replaced."""
+    """Whether a text file isn't there yet, or starts the way this tool starts it, so it may be replaced."""
     if not os.path.exists(path):
         return True
     with open(path, encoding="utf-8-sig", errors="replace") as f:
-        first = f.readline().rstrip("\r\n")
-    if isinstance(start, str):
-        return first.startswith(start)
-    return any(next(csv.reader([first], delimiter=d), None) == start for d in ",;\t")
+        return f.readline().startswith(start)
