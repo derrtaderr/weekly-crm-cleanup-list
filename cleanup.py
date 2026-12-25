@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import uuid
 from collections import Counter
@@ -48,6 +49,9 @@ def cmd_list(args):
     files.save_csv(out["owner_plan.csv"], report.PLAN, report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))
     weekly.save(out["last_run.json"], me["org"], args.today, change)
     print(f"Read {out['list.md']}")
+    if crm.handovers():
+        plan = out["owner_plan.csv"]
+        print(f"To give records a new owner, type yes next to them in {plan}. Then run:\npython3 cleanup.py apply {shlex.quote(plan)}")
     return 0
 
 

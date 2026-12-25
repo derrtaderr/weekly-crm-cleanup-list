@@ -106,6 +106,8 @@ def markdown(crm, change, stays, org_name):
 
 def people(crm, stays, tag):
     handovers, late = crm.handovers(), {s.row["Id"]: s.days for s in crm.stale()}
+    if handovers:
+        yield "To move any of these, type yes next to them in owner_plan.csv. Then run apply."
     for _, records in groupby(handovers, key=lambda h: h.person["Id"]):
         records = list(records)
         who = records[0].person
