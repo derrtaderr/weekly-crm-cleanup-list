@@ -6,6 +6,7 @@ Every company and person in it is made up.
 
 Started as a copy of fake_salesforce.py in github.com/derrtaderr/funnel-leak-report.
 """
+import argparse
 import datetime as dt
 import json
 import re
@@ -379,3 +380,73 @@ class FakeSalesforce:
         if not out["done"]:
             out["nextRecordsUrl"] = f"{API}/query/{key}-{end}"
         return out
+
+
+# --- a made-up company --------------------------------------------------------------------------------------
+
+def demo_org():
+    """A small company on Monday 2026-12-21. Sam Reed left, and so did Sam's manager. test_demo.py has the answers."""
+    org = Org()
+
+    def user(name, manager=None, **kw):
+        return org.add("User", Name=name, ManagerId=manager, Username=f"{name.lower().replace(' ', '.')}@demo.example",
+                       Email=f"{name.lower().replace(' ', '.')}@demo.example", **kw)
+
+    def account(name, owner, website=None, created="2024-03-04", active=None, parent=None):
+        return org.add("Account", Name=name, OwnerId=owner, Website=website, CreatedDate=f"{created}T09:00:00.000+0000",
+                       LastActivityDate=active, ParentId=parent)
+
+    def deal(name, at, owner, closes, active=None, **kw):
+        return org.add("Opportunity", Name=name, AccountId=at, OwnerId=owner, CloseDate=closes, LastActivityDate=active,
+                       CreatedDate="2026-06-01T09:00:00.000+0000", **kw)
+
+    priya = user("Priya Nair")
+    bo, lena = user("Bo Diaz", priya), user("Lena Fox", priya)
+    sam = user("Sam Reed", user("Kim Lowe", priya, IsActive=False), IsActive=False)
+    bot = user("Import Bot", UserType="AutomatedProcess", IsActive=False)
+
+    harbor = account("Harbor Dental", bo, "https://www.harbordental.example", active="2026-12-10")
+    deal("Harbor renewal", harbor, sam, "2027-01-29", "2026-11-20", Amount=24000)
+    deal("Harbor add-on", harbor, bo, "2026-12-21", "2026-12-17", Amount=6000)
+    deal("Harbor first year", harbor, sam, "2026-01-30", StageName="Closed Won", IsClosed=True, IsWon=True, Amount=22000)
+    old_mill = account("Old Mill Paper", lena, "oldmill.example")
+    deal("Old Mill pilot", old_mill, sam, "2026-11-30", Amount=9000)
+    copper = account("Copper Kettle Foods", sam, "copperkettle.example", active="2026-10-02")
+    deal("Copper expansion", copper, lena, "2026-12-23", "2026-12-18", Amount=31000)
+    tidewater = account("Tidewater Labs", sam, "tidewaterlabs.example")
+    deal("Tidewater seats", tidewater, bo, "2027-02-12", "2026-12-15", Amount=12000)
+    deal("Tidewater support", tidewater, lena, "2027-03-05", "2026-12-16", Amount=4000)
+
+    deal("Ridgeway pilot", account("Ridgeway Clinics", bo, "ridgeway.example"), bo, "2026-11-27", "2026-12-15", Amount=15000)
+    deal("Quarry seats", account("Quarry Stone", lena, "quarrystone.example"), lena, "2026-10-30", "2026-08-14", Amount=8000)
+
+    account("Brightwater Inc.", bo, "https://brightwater.example", "2023-02-06", "2026-12-01")
+    account("Brightwater", lena, "www.brightwater.example/about", "2026-09-14")
+    account("Fern Florists", bot, None, "2025-05-12")
+    account("Fern Florists LLC", lena, "fernflorists.example", "2026-10-05", "2026-11-03")
+    account("Lakeside Partners", bo, "lakesidepartners.example")
+    account("Lakeside Partners", lena, "lakeside-legal.example")
+    account("Alder Group Canada", lena, "aldergroup.example/ca", parent=account("Alder Group", bo, "aldergroup.example"))
+
+    org.add("Contact", Name="Dee Moss", AccountId=copper, OwnerId=sam)
+    org.add("Contact", Name="Raj Bell", AccountId=tidewater, OwnerId=sam)
+    org.add("Lead", Name="Ira Voss", Company="Voss Tiles", OwnerId=sam)
+    org.add("Task", Subject="Send the new price", WhatId=copper, OwnerId=sam)
+    return org
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--port", type=int, default=8765)
+    fake = FakeSalesforce(demo_org(), p.parse_args().port)
+    try:
+        print(f"export SF_INSTANCE_URL={fake.url}")
+        print(f"export SF_ACCESS_TOKEN={fake.org.token}")
+        print("Running until you press Ctrl-C.")
+        fake.thread.join()
+    except KeyboardInterrupt:
+        fake.close()
+
+
+if __name__ == "__main__":
+    main()
