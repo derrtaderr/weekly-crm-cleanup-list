@@ -126,6 +126,31 @@ class NewOwnerTests(ApplyCase):
                 self.assertTrue(self.chosen(text).endswith("Ana Ortiz -> Bo Diaz, bo@demo.example"), self.out)
         self.assertTrue(self.chosen(f"Bo Diaz ({self.bo})").endswith("Ana Ortiz -> Bo Diaz"), self.out)
 
+    def test_someone_whose_login_is_frozen(self):
+        self.approve("Copper")
+        self.org.freeze(self.mia)  # suggested before that
+        self.apply()
+        self.assertIn("NOT POSSIBLE. new_owner is someone whose login is frozen.", self.out)
+        self.org.freeze(self.bo)
+        self.refused("Bo Diaz", "new_owner is someone whose login is frozen.")
+        self.user("Bo Diaz")
+        self.refused("Bo Diaz", "2 active people")
+
+    def test_someone_who_is_frozen_after_the_dry_run(self):
+        self.approve("Copper")
+        self.apply()
+        self.org.freeze(self.mia)
+        self.apply("--write")
+        self.assertEqual((self.code, self.fake.writes), (1, []))
+        self.assertIn("NOT DONE. new_owner is someone whose login is frozen.", self.out)
+
+    def test_the_dry_run_says_when_frozen_logins_could_not_be_checked(self):
+        self.approve("Copper")
+        self.assertNotIn("Frozen", self.apply())
+        self.org.no_access.add("UserLogin")
+        self.assertIn("Frozen logins couldn't be checked, so a new owner may be someone who is about to leave.", self.apply())
+        self.assertEqual(self.code, 0)
+
     def test_two_people_with_one_name_can_be_told_apart(self):
         self.gone("Bo Diaz", Email="other@demo.example")
         self.assertTrue(self.chosen("Bo Diaz").endswith("Ana Ortiz -> Bo Diaz, bo@demo.example"), self.out)
@@ -414,14 +439,22 @@ class TerminalTests(ApplyCase):
 
 class RequestTests(ApplyCase):
     def test_the_readme_is_right_about_how_many_requests_a_row_takes(self):
-        self.approve()
-        for flags, most in (((), 3), (("--write",), 7)):
-            self.fake.hits = 0
-            self.apply(*flags)
-            self.assertEqual(self.code, 0, self.out)
-            self.assertLessEqual(self.fake.hits - 1, 2 * most)  # one call asks which org this is
+        took = {}
+        for what, name, new_owner in (("deal", "Renewal", None), ("account", "Copper", None), ("typed", "Copper", "Bo Diaz")):
+            self.org.get("Account", self.acct)["OwnerId"] = self.ana
+            self.approve(name, new_owner=new_owner)
+            for how, flags in (("dry run", ()), ("--write", ("--write",))):
+                self.fake.hits = 0
+                self.apply(*flags)
+                self.assertEqual(self.code, 0, self.out)
+                took[what, how] = self.fake.hits - 1  # one call asks which org this is
         with open(os.path.join(os.path.dirname(os.path.abspath(cleanup.__file__)), "README.md"), encoding="utf-8") as f:
-            self.assertIn("about 3 requests to Salesforce for each approved row, and `--write` up to 7", f.read())
+            text = f.read()
+        self.assertIn(f"The dry run makes {took['deal', 'dry run']} requests to Salesforce for each approved row. `--write` makes "
+                      f"{took['deal', '--write']} for a deal and {took['account', '--write']} for an account. A new owner typed as a name or an email "
+                      f"takes {took['typed', 'dry run'] - took['account', 'dry run']} more.", text)
+        self.assertEqual(took["deal", "dry run"], took["account", "dry run"])
+        self.assertEqual(took["typed", "--write"] - took["account", "--write"], took["typed", "dry run"] - took["account", "dry run"])
 
 
 if __name__ == "__main__":
