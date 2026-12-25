@@ -1,4 +1,5 @@
 """The three jobs: what is listed, what is not, and what is suggested."""
+import time
 import unittest
 
 import jobs
@@ -397,6 +398,15 @@ class FrozenLoginTests(CrmCase):
         self.org.tables["Account"].clear()
         self.org.no_access.add("UserLogin")
         self.assertNotIn("Frozen", self.list() + self.text("list.md"))
+
+
+class SpeedTests(unittest.TestCase):
+    def test_accounts_without_a_website_are_not_compared_one_by_one(self):
+        crm = jobs.Crm.__new__(jobs.Crm)
+        crm.accounts = {str(i): {"Id": str(i), "Name": f"Company {i}", "Website": None, "ParentId": None, "CreatedDate": f"{i:06}"} for i in range(40000)}
+        start = time.process_time()
+        self.assertEqual(crm.twins(), [])
+        self.assertLess(time.process_time() - start, 1)
 
 
 if __name__ == "__main__":
