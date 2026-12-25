@@ -69,7 +69,7 @@ class DealSuggestionTests(CrmCase):
 
     def test_nobody_left_to_suggest(self):
         self.org.get("User", self.mia)["IsActive"] = False
-        self.assertEqual(self.suggested(), (None, "No active account owner and no active manager. A person has to choose."))
+        self.assertEqual(self.suggested(), (None, "No account owner or manager who can take it. A person has to choose."))
 
     def test_managers_in_a_circle(self):
         self.org.get("User", self.mia).update(IsActive=False, ManagerId=self.ana)
@@ -116,10 +116,10 @@ class AccountSuggestionTests(CrmCase):
 
     def test_nobody_to_suggest(self):
         self.org.get("User", self.ana)["ManagerId"] = None
-        self.assertEqual(self.suggested(), (None, "Nobody active with open deals there and no active manager. A person has to choose."))
+        self.assertEqual(self.suggested(), (None, "Nobody with open deals there and no manager who can take it. A person has to choose."))
         self.deal("One", self.harbor, self.bo)
         self.deal("Two", self.harbor, self.cy)
-        self.assertEqual(self.suggested(), (None, "Its open deals belong to 2 active people and there is no active manager. A person has to choose."))
+        self.assertEqual(self.suggested(), (None, "Its open deals belong to 2 active people and no manager can take it. A person has to choose."))
 
 
 class LeftBehindTests(CrmCase):
@@ -324,6 +324,79 @@ class HiddenOwnerTests(CrmCase):
         self.org.hide(ana)
         crm = self.read()
         self.assertEqual((crm.handovers(), {r["Name"] for r in crm.hidden_owner()}), ([], {"Harbor", "Renewal"}))
+
+
+class FrozenLoginTests(CrmCase):
+    """A frozen login is often the first step of someone leaving, so nobody with one is suggested."""
+
+    def setUp(self):
+        super().setUp()
+        self.vera = self.user("Vera")
+        self.mia = self.user("Mia", ManagerId=self.vera)
+        self.bo = self.user("Bo", ManagerId=self.vera)
+        self.ana = self.gone("Ana", ManagerId=self.mia)
+
+    def suggested(self, kind):
+        self.crm = self.read()
+        h = next(h for h in self.crm.handovers() if h.kind == kind)
+        return h.new and h.new["Name"]
+
+    def test_the_next_rule_is_used(self):
+        self.deal("Renewal", self.account("Harbor", self.bo), self.ana)
+        self.assertEqual(self.suggested("Opportunity"), "Bo")
+        self.org.freeze(self.bo)
+        self.assertEqual(self.suggested("Opportunity"), "Mia")
+        self.org.freeze(self.mia)
+        self.assertEqual(self.suggested("Opportunity"), "Vera")
+        self.org.freeze(self.vera)
+        self.assertIsNone(self.suggested("Opportunity"))
+        self.assertTrue(self.crm.frozen_known)
+
+    def test_deals_of_a_frozen_person_point_to_nobody(self):
+        self.deal("Renewal", self.account("Harbor", self.ana), self.bo)
+        self.assertEqual(self.suggested("Account"), "Bo")
+        self.org.freeze(self.bo)
+        self.assertEqual(self.suggested("Account"), "Mia")
+
+    def test_their_own_records_are_not_handed_over(self):
+        self.account("Harbor", self.bo)
+        self.org.freeze(self.bo)
+        self.assertEqual(self.read().handovers(), [])
+
+    def test_a_user_without_a_row_is_not_known_to_be_frozen(self):
+        self.account("Harbor", self.ana)
+        for login in [r for r in self.org.all("UserLogin") if r["UserId"] == self.mia]:
+            self.org.delete("UserLogin", login["Id"], purge=True)
+        self.assertEqual(self.suggested("Account"), "Mia")
+
+    def test_a_refused_or_empty_answer_is_carried_on_with_and_said(self):
+        self.account("Harbor", self.ana)
+
+        def empty():
+            self.org.no_access.clear()
+            self.org.tables["UserLogin"].clear()
+        for deny in (lambda: self.org.no_access.add("UserLogin"), empty):
+            deny()
+            self.assertEqual(self.suggested("Account"), "Mia")
+            self.assertFalse(self.crm.frozen_known)
+            said = self.list()
+            for text in (said, self.text("list.md")):
+                self.assertIn("Frozen logins couldn't be checked, so a suggested owner may be someone who is about to leave.", text)
+            self.assertEqual(self.code, 0)
+
+    def test_any_other_failure_stops_the_run(self):
+        self.account("Harbor", self.ana)
+        real = self.fake.rest
+        self.fake.rest = lambda m, path, body: (503, "busy") if "UserLogin" in path else real(m, path, body)
+        self.list()
+        self.assertEqual(self.code, 1)
+
+    def test_it_is_not_mentioned_when_it_could_be_checked_or_nobody_left(self):
+        self.account("Harbor", self.ana)
+        self.assertNotIn("Frozen", self.list() + self.text("list.md"))
+        self.org.tables["Account"].clear()
+        self.org.no_access.add("UserLogin")
+        self.assertNotIn("Frozen", self.list() + self.text("list.md"))
 
 
 if __name__ == "__main__":

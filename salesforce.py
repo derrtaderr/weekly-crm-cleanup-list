@@ -33,6 +33,10 @@ class Problem(Exception):
         self.stop, self.unsure = stop, unsure
 
 
+class NoAccess(Problem):
+    """This user may not read or change this kind of record, or one of its fields."""
+
+
 class Unknown(Problem):
     """A write that may or may not have happened, or may still happen. Nothing more is written until that is settled."""
 
@@ -186,7 +190,7 @@ def explain(code, message):
     if code == "FIELD_CUSTOM_VALIDATION_EXCEPTION":
         return Problem(f"A validation rule in your org blocked this: {message}")
     if code in ("INVALID_FIELD", "INVALID_TYPE") or code.startswith(("INSUFFICIENT_ACCESS", "API_DISABLED")):
-        return Problem(f"Your Salesforce user is missing a permission this needs. Salesforce said: {message}")
+        return NoAccess(f"Your Salesforce user is missing a permission this needs. Salesforce said: {message}")
     return Problem(f"Salesforce refused this ({code}): {message}")
 
 

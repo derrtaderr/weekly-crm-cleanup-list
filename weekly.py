@@ -4,7 +4,8 @@ import os
 from dataclasses import dataclass, field
 
 import files
-from jobs import by_id, day, works
+import jobs
+from jobs import by_id, day
 from salesforce import Problem, kind_of
 
 TOOL = "weekly-crm-cleanup-list"
@@ -131,8 +132,8 @@ class Look:
         owner = row and self.crm.users.get(row["OwnerId"])
         if not owner:
             return False, UNSEEN
-        return (True, f"now with {owner['Name']}") if works(owner) else (
-            False, f"now with {owner['Name']}, which isn't the login of a person who works here")
+        why_not = jobs.why_not(owner)
+        return not why_not, f"now with {owner['Name']}" + (f", {why_not}" if why_not else "")
 
     def _twin(self, *pair):
         if self.deleted & set(pair):

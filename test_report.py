@@ -81,7 +81,7 @@ class ListFileTests(ReportCase):
         self.assertIn("Moving these normally can't be undone. Ana Ortiz's login is off, and Salesforce refuses to give a record back to a "
                       "login that is off.", said)
         self.assertIn("Stays with Ana Ortiz, because this tool doesn't move it: 2 contacts (Dee, Zoe), 1 open task (Call back). All of them are in left_behind.csv.", said)
-        self.assertIn("New owner: **you choose**. No active account owner and no active manager.", said)
+        self.assertIn("New owner: **you choose**. No account owner or manager who can take it.", said)
         self.assertIn("Nothing else is still with Cy.", said)
 
     def test_stale_deals_by_rep(self):
@@ -158,7 +158,7 @@ class StatusTests(ReportCase):
         said, md = self.list(), self.text("list.md")
         for text in (said, md):
             self.assertIn("Since the last run on 2026-12-14: 1 new, 1 still open, 1 fixed, 1 can't tell.", text)
-        self.assertIn(f"- Account **Harbor** ({acct}). New owner: **you choose**. Nobody active with open deals there and no active manager. "
+        self.assertIn(f"- Account **Harbor** ({acct}). New owner: **you choose**. Nobody with open deals there and no manager who can take it. "
                       "A person has to choose. *Still open since 2026-12-14.*", md)
         self.assertIn("Is this still alive? *New.*", md)
         self.assertIn(f"## Fixed since the last run\n\n- **Copper** ({fixed}): now with Bo Diaz", md)
