@@ -50,7 +50,7 @@ The whole list is in `demo-out/list.md`. To try the commands by hand, run `pytho
 
 ## Run it on your Salesforce
 
-**This has been run on a Salesforce developer org with made-up records. It has not been run on a company's Salesforce yet.** There, two weeks of `list`, `apply` and `undo` worked as built. Slow and lost answers, and frozen logins from start to end, were tested only on the stand-in. Start with a sandbox.
+**This has been run on a Salesforce developer org with made-up records. It has not been run on a company's Salesforce yet.** There, two weeks of `list`, `apply` and `undo` worked as built, with frozen logins and with deleted and merged records too. Slow and lost answers were tested only on the stand-in. So was a user of this tool who isn't an admin. Start with a sandbox.
 
 ### Set the address and a token
 
@@ -65,7 +65,7 @@ Your Salesforce user needs:
 
 - API access
 - to see users, accounts, deals, contacts, leads and tasks. A record you can't see isn't on the list. If you can see a record but not its owner, the list says how many of those it couldn't check
-- to see which logins are frozen. An admin can. Without that the tool still works, and says it couldn't check
+- to see which logins are frozen. An admin can. Without that the tool still works, and names the people it couldn't check. Some users can't be checked by anyone, so a name there now and then is normal
 - for `apply` and `undo` only: edit access to accounts and deals, and the right to give them to someone else
 
 ### Get the list
@@ -85,7 +85,7 @@ This writes four files to `cleanup/` and nothing to Salesforce:
 
 Use the same folder every week. The list compares itself with the run before, so if you run it twice in a row, the second list shows nothing as new. The files hold names from your CRM, so keep the folder private.
 
-If you changed anything in last week's `owner_plan.csv` or `left_behind.csv`, that file is kept under a new name, like `owner_plan_old_1.csv`.
+If you changed anything in last week's `owner_plan.csv` or `left_behind.csv`, that file is kept under a new name, like `owner_plan_old_1.csv`. That goes for changes you save while the list is being made, too.
 
 `--out FOLDER` puts the files somewhere else. `--today YYYY-MM-DD` uses another date as today.
 
@@ -152,7 +152,7 @@ Undo reads back the same things as `apply`. It leaves a record alone if someone 
 
 **Duplicates.** *Likely* is the same website domain. *Possible* is the same name, unless both have websites and those differ. A parent and its child accounts are not called duplicates.
 
-**Fixed.** The tool read the record and the problem is gone, or the record was deleted. A record of someone who left is fixed when a person who works there owns it. If it went to a system login, or can't be seen any more, it is listed under "can't tell".
+**Fixed.** The tool read the record and the problem is gone, or the record was deleted. A record of someone who left is fixed when a person who works there owns it. If it went to a system login, or can't be seen any more, it is listed under "can't tell" for 30 days. The list that drops it says so.
 
 The full rules are in [docs/SPEC.md](docs/SPEC.md).
 
@@ -174,6 +174,7 @@ Use this if you also want a suggested owner with a reason, a check just before e
 - If accounts stand for people and not companies, two people with one name can show up as possible duplicates.
 - A spreadsheet can turn a deal named "Mar 2026" into a date. The row is then skipped, because the name no longer matches. Type the `yes` in a text editor instead.
 - The dry run makes 4 requests to Salesforce for each approved row. `--write` makes 7 for a deal and 9 for an account. A new owner typed as a name or an email takes 2 more. Your org has a daily limit, so approve a few hundred rows at a time, not thousands.
+- If a write was never settled and its record was then deleted for good, every later run prints `UNKNOWN` for it, and `undo` ends with exit code 1. There is nothing left to do about that record. A new file with `--undo-file` gets past it. Keep the old file, because it holds your other moves.
 - On Windows nothing stops two runs at the same time. Run one at a time.
 
 ## Tests
