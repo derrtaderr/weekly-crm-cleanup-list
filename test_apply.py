@@ -185,7 +185,8 @@ class WriteTests(ApplyCase):
         self.assertEqual((self.owner(self.deal_id), self.owner(self.acct), self.org.get("Contact", person)["OwnerId"]), (self.bo, self.ana, self.ana))
         self.assertIn(f"Renewal ({self.deal_id}): Ana Ortiz -> Bo Diaz. Moved and checked.\n", said)
         self.assertIn("1 moved.\n", said)
-        self.assertIn("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.", said)
+        self.assertIn("Contacts, leads and tasks stay with the person who left. left_behind.csv names them. Save a copy: once someone has no "
+                      "open deals and no accounts, the next list leaves them out.", said)
 
     def test_a_second_run_writes_nothing(self):
         self.approve()
