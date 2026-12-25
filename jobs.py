@@ -43,6 +43,9 @@ class Crm:
         self.accounts = by_id(sf.query(f"SELECT Id, {', '.join(ACCOUNT)} FROM Account"))
         owners = {r["OwnerId"] for rows in (self.deals, self.accounts) for r in rows.values()} - {None}
         self.users = self._people(owners)
+        self.deals_at = {}
+        for d in self.deals.values():
+            self.deals_at.setdefault(d["AccountId"], []).append(d)
 
     def _people(self, ids):
         """These users, and the managers above everyone who can't be given a record."""
@@ -56,11 +59,11 @@ class Crm:
 
     def handovers(self):
         found = []
-        for kind, rows in (("Opportunity", self.deals), ("Account", self.accounts)):
+        for kind, rows, suggest in (("Opportunity", self.deals, self._suggest_for_deal), ("Account", self.accounts, self._suggest_for_account)):
             for r in rows.values():
                 person = self.users.get(r["OwnerId"])
                 if left(person):
-                    found.append(Handover(kind, r, person, *self._suggest_for_deal(r, person)))
+                    found.append(Handover(kind, r, person, *suggest(r, person)))
         return sorted(found, key=lambda h: (by_name(h.person), h.kind == "Account", by_name(h.row)))
 
     def _suggest_for_deal(self, deal, person):
@@ -70,6 +73,18 @@ class Crm:
             return owner, "Owns the account."
         boss, why = self._manager(person)
         return boss, why or "No active account owner and no active manager. A person has to choose."
+
+    def _suggest_for_account(self, account, person):
+        owners = by_id(self.users[d["OwnerId"]] for d in self.deals_at.get(account["Id"], ())
+                       if works(self.users.get(d["OwnerId"])))
+        if len(owners) == 1:
+            return *owners.values(), "The only active person with open deals there."
+        boss, why = self._manager(person)
+        if len(owners) > 1:
+            split = f"Its open deals belong to {len(owners)} active people"
+            return boss, f"{split}, so this is the {why[0].lower()}{why[1:]}" if boss else (
+                f"{split} and there is no active manager. A person has to choose.")
+        return boss, why or "Nobody active with open deals there and no active manager. A person has to choose."
 
     def _manager(self, person):
         """The first active person above someone, and how to say it."""

@@ -79,5 +79,47 @@ class DealSuggestionTests(CrmCase):
         self.assertIsNone(self.suggested()[0])
 
 
+class AccountSuggestionTests(CrmCase):
+    """The one active person with open deals there, then up the manager chain, then nobody."""
+
+    def setUp(self):
+        super().setUp()
+        self.mia, self.bo, self.cy = (self.user(n) for n in ("Mia", "Bo", "Cy"))
+        self.ana = self.gone("Ana", ManagerId=self.mia)
+        self.harbor = self.account("Harbor", self.ana)
+
+    def suggested(self):
+        h = next(h for h in self.read().handovers() if h.kind == "Account")
+        return h.new and h.new["Name"], h.why
+
+    def test_the_one_person_with_open_deals(self):
+        self.deal("One", self.harbor, self.bo)
+        self.deal("Two", self.harbor, self.bo)
+        self.assertEqual(self.suggested(), ("Bo", "The only active person with open deals there."))
+
+    def test_two_people_with_open_deals(self):
+        self.deal("One", self.harbor, self.bo)
+        self.deal("Two", self.harbor, self.cy)
+        self.assertEqual(self.suggested(), ("Mia", "Its open deals belong to 2 active people, so this is the manager of Ana."))
+
+    def test_a_closed_deal_says_nothing(self):
+        self.deal("Won", self.harbor, self.bo, IsClosed=True, IsWon=True)
+        self.assertEqual(self.suggested(), ("Mia", "Manager of Ana."))
+
+    def test_deals_of_people_who_left_or_of_a_system_user_do_not_count(self):
+        self.deal("Hers", self.harbor, self.ana)
+        self.deal("Robot's", self.harbor, self.user("Robot", UserType="AutomatedProcess"))
+        self.assertEqual(self.suggested()[0], "Mia")
+        self.deal("His", self.harbor, self.bo)
+        self.assertEqual(self.suggested()[0], "Bo")
+
+    def test_nobody_to_suggest(self):
+        self.org.get("User", self.ana)["ManagerId"] = None
+        self.assertEqual(self.suggested(), (None, "Nobody active with open deals there and no active manager. A person has to choose."))
+        self.deal("One", self.harbor, self.bo)
+        self.deal("Two", self.harbor, self.cy)
+        self.assertEqual(self.suggested(), (None, "Its open deals belong to 2 active people and there is no active manager. A person has to choose."))
+
+
 if __name__ == "__main__":
     unittest.main()
