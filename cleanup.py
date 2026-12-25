@@ -487,4 +487,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")  # a name this terminal can't show must not stop a run halfway
     sys.exit(main())
