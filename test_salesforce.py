@@ -295,5 +295,34 @@ class WhoTests(CrmCase):
                 self.assertIn("isn't an answer", str(self.problem()))
 
 
+class SetOwnerTests(CrmCase):
+    def setUp(self):
+        super().setUp()
+        self.acct = self.org.add("Account", Name="Acme")
+        self.new = self.org.add("User", Name="New")
+
+    def problem(self):
+        with self.assertRaises(sf.Problem) as c:
+            sf.connect().set_owner("Account", self.acct, self.new)
+        return c.exception
+
+    def test_only_the_owner_is_sent(self):
+        sf.connect().set_owner("Account", self.acct, self.new)
+        self.assertEqual(self.fake.writes, [("Account", self.acct, {"OwnerId": self.new})])
+        self.assertEqual(self.org.get("Account", self.acct)["OwnerId"], self.new)
+
+    def test_a_clear_refusal_proves_nothing_was_written(self):
+        self.org.get("User", self.new)["IsActive"] = False
+        self.assertFalse(self.problem().unsure)
+
+    def test_an_answer_that_proves_nothing(self):
+        # A server error can come after the write was made, and so can an answer we can't read.
+        oops = [{"errorCode": "UNKNOWN_EXCEPTION", "message": "oops"}]
+        for status, body in ((500, oops), (503, "<html>busy</html>"), (408, oops), (502, "<html>"), (404, "<html>"), (200, "<html>Log in</html>")):
+            with self.subTest(status=status):
+                self.fake.break_after("PATCH", status, body)
+                self.assertTrue(self.problem().unsure)
+
+
 if __name__ == "__main__":
     unittest.main()
