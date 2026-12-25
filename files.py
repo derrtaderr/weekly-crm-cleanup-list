@@ -46,7 +46,16 @@ def save_csv(path, header, rows):
 
 
 def read_csv(path, needs, hint):
-    """The rows of a CSV file as (line number, row)."""
+    """The rows of a CSV file as (line number, row), checked for the columns we need."""
     with open(path, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        return [(reader.line_num, row) for row in reader]
+        try:
+            header = f.readline()
+            f.seek(0)
+            reader = csv.DictReader(f, delimiter=max(",;\t", key=header.count))  # Excel uses ; in much of Europe
+            missing = [c for c in needs if c not in (reader.fieldnames or [])]
+            if missing:
+                raise Problem(f"{path} has no {missing[0]} column. {hint}")
+            return [(reader.line_num, row) for row in reader
+                    if any((v if isinstance(v, str) else "".join(v or ())).strip() for v in row.values())]
+        except UnicodeDecodeError:
+            raise Problem(f"{path} was saved in an older text format. Save it again as CSV UTF-8.") from None

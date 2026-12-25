@@ -54,5 +54,28 @@ class SaveTests(FileCase):
         self.assertEqual(os.stat(self.path).st_mode & 0o077, 0)
 
 
+class SpreadsheetTests(FileCase):
+    """What a spreadsheet does to a file between saving and reading."""
+
+    def test_semicolons_and_tabs(self):
+        for mark in (b";", b"\t"):
+            self.put(b"approve" + mark + b"name\r\nyes" + mark + b"\"Lee; Co\"\r\n")
+            self.assertEqual(files.read_csv(self.path, ["approve"], ""), [(2, {"approve": "yes", "name": "Lee; Co"})])
+
+    def test_blank_rows_are_left_out(self):
+        self.put(b"approve,name\r\n,\r\n , \r\n\r\nyes,Acme\r\n,,,,\r\n")
+        self.assertEqual([r["name"] for _, r in files.read_csv(self.path, ["approve"], "")], ["Acme"])
+
+    def test_a_missing_column_is_named(self):
+        self.put(b"approve\r\nyes\r\n")
+        self.assertIn("no name column. Run list again.", self.problem(files.read_csv, self.path, ["approve", "name"], "Run list again."))
+        self.put(b"")
+        self.assertIn("no approve column", self.problem(files.read_csv, self.path, ["approve"], ""))
+
+    def test_an_older_text_format_says_how_to_save_it(self):
+        self.put(b"approve,name\r\nyes,Zo\xeb\r\n")
+        self.assertIn("CSV UTF-8", self.problem(files.read_csv, self.path, ["approve"], ""))
+
+
 if __name__ == "__main__":
     unittest.main()
