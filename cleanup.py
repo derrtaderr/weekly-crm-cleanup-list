@@ -228,8 +228,8 @@ class Before:
         self.record, self.deals = self._look()
 
     def _look(self):
-        rows = self.sf.find(self.kind, ["OwnerId"] + self.fields, "Id", [self.id])
         deals = self.sf.find("Opportunity", ["OwnerId"], "AccountId", [self.id], also="IsClosed = false") if self.kind == "Account" else []
+        rows = self.sf.find(self.kind, ["OwnerId"] + self.fields, "Id", [self.id])  # last, so little time passes before the write
         return rows and rows[0], {d["Id"]: d["OwnerId"] for d in deals}
 
     def wrong(self, owner):
@@ -246,6 +246,8 @@ class Before:
 def move_row(sf, move):
     """Write one checked row and read it back. Returns what happened, as a kind to count and words to print."""
     before = Before(sf, move.kind, move.id)
+    if not before.record or before.record["OwnerId"] != move.old["Id"]:
+        raise Skip("It changed while it was being checked. Run list again.")
     sf.set_owner(move.kind, move.id, move.new["Id"])
     try:
         wrong = before.wrong(move.new["Id"])

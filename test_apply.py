@@ -306,5 +306,27 @@ class ReadBackTests(ApplyCase):
         self.not_checked("request limit")
 
 
+class LastMomentTests(ApplyCase):
+    def test_a_change_made_while_the_row_was_being_checked(self):
+        cy, real = self.user("Cy"), self.fake.rest
+        for rid in (self.acct, self.deal_id):
+            for change in ({"OwnerId": cy}, {"IsDeleted": True}):
+                with self.subTest(rid=rid, change=change):
+                    self.approve("Copper" if rid == self.acct else "Renewal")
+                    self.apply()
+
+                    def rest(method, path, body, rid=rid, change=change):
+                        out = real(method, path, body)
+                        if "FROM+User" in path and self.ana in path:  # the last thing the check looks at
+                            self.org.get("Account" if rid == self.acct else "Opportunity", rid).update(change)
+                        return out
+                    self.fake.rest = rest
+                    self.apply("--write")
+                    self.fake.rest = real
+                    self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
+                    self.assertIn("SKIPPED. It changed while it was being checked.", self.out)
+                    self.org.get("Account" if rid == self.acct else "Opportunity", rid).update(OwnerId=self.ana, IsDeleted=False)
+
+
 if __name__ == "__main__":
     unittest.main()
