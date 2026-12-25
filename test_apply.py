@@ -117,9 +117,16 @@ class NewOwnerTests(ApplyCase):
 
     def test_ways_to_name_someone(self):
         self.org.get("User", self.bo)["Username"] = "bo.diaz@demo.example.prod"
-        for text in ("Bo Diaz", "  bo  diaz ", "BO@demo.example", "bo.diaz@demo.example.prod", self.bo, self.bo[:15], f"Bo Diaz ({self.bo})"):
+        for text in ("Bo Diaz", "  bo  diaz ", "BO@demo.example", "bo.diaz@demo.example.prod", self.bo, self.bo[:15]):
             with self.subTest(text=text):
-                self.assertTrue(self.chosen(text).endswith("Ana Ortiz -> Bo Diaz"), self.out)
+                self.assertTrue(self.chosen(text).endswith("Ana Ortiz -> Bo Diaz, bo@demo.example"), self.out)
+        self.assertTrue(self.chosen(f"Bo Diaz ({self.bo})").endswith("Ana Ortiz -> Bo Diaz"), self.out)
+
+    def test_two_people_with_one_name_can_be_told_apart(self):
+        self.gone("Bo Diaz", Email="other@demo.example")
+        self.assertTrue(self.chosen("Bo Diaz").endswith("Ana Ortiz -> Bo Diaz, bo@demo.example"), self.out)
+        self.org.get("User", self.bo).update(Email=None, Username="bo.diaz@demo.example.prod")
+        self.assertTrue(self.chosen("Bo Diaz").endswith("Ana Ortiz -> Bo Diaz, bo.diaz@demo.example.prod"), self.out)
 
     def refused(self, text, why):
         line = self.chosen(text)
@@ -137,10 +144,6 @@ class NewOwnerTests(ApplyCase):
                           (f"Mia Berg ({self.mia[:-3]}AAX)", "nobody"), (self.acct, "nobody")):
             with self.subTest(text=text):
                 self.refused(text, why)
-
-    def test_a_name_shared_with_someone_who_left_is_fine(self):
-        self.gone("Bo Diaz")
-        self.assertTrue(self.chosen("Bo Diaz").endswith("Ana Ortiz -> Bo Diaz"), self.out)
 
     def test_a_suggested_name_that_starts_like_a_formula(self):
         self.org.get("User", self.mia)["Name"] = "@mia"
