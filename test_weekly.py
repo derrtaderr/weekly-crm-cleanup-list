@@ -35,14 +35,14 @@ class WeeklyCase(CrmCase):
 class NewAndStillOpenTests(WeeklyCase):
     def test_the_first_run_has_nothing_to_compare_with(self):
         self.account("Harbor", self.ana)
-        self.assertTrue(self.week().first)
+        self.assertIsNone(self.week().last)
         self.assertEqual((self.statuses(), self.fixed()), ({"Harbor": ""}, {}))
 
     def test_the_second_run_says_what_is_new_and_what_is_not(self):
         self.account("Harbor", self.ana)
         self.week(LAST_WEEK)
         self.account("Copper", self.ana)
-        self.assertFalse(self.week().first)
+        self.assertEqual(self.week().last, "2026-12-14")
         self.assertEqual(self.statuses(), {"Harbor": "still open since 2026-12-14", "Copper": "new"})
         self.week(NEXT_WEEK)
         self.assertEqual(self.statuses(), {"Harbor": "still open since 2026-12-14", "Copper": "still open since 2026-12-21"})
