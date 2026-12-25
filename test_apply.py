@@ -84,7 +84,11 @@ class CheckTests(ApplyCase):
     def test_the_old_owner_came_back(self):
         self.approve("Copper")
         self.org.get("User", self.ana)["IsActive"] = True
-        self.left_alone("can log in again")
+        self.left_alone("The person it belongs to can log in again.")
+        self.org.get("User", self.ana)["UserType"] = "AutomatedProcess"
+        for on in (True, False):
+            self.org.get("User", self.ana)["IsActive"] = on
+            self.left_alone("It belongs to a system, partner or customer login now, not to a person who left.")
         self.org.hide(self.ana)
         self.left_alone("can't see")
 
@@ -138,8 +142,8 @@ class NewOwnerTests(ApplyCase):
     def test_who_is_refused(self):
         robot = self.user("Robot", UserType="AutomatedProcess")  # Salesforce itself would accept this one
         self.user("Bo Diaz")
-        for text, why in (("", "new_owner is empty"), ("  ", "new_owner is empty"), (robot, "isn't an active person"), ("Robot", "isn't an active person"),
-                          (self.ana, "isn't an active person"), ("Ana Ortiz", "isn't an active person"), ("Nobody", "nobody"),
+        for text, why in (("", "new_owner is empty"), ("  ", "new_owner is empty"), (robot, "a system, partner or customer login"),
+                          ("Robot", "a system, partner or customer login"), (self.ana, "whose login is off"), ("Ana Ortiz", "whose login is off"), ("Nobody", "nobody"),
                           (self.org.new_id("User"), "nobody"), ("Bo Diaz", "2 active people"), (f"Mia Berg ({self.bo})", "isn't the name"),
                           (f"Mia Berg ({self.mia[:-3]}AAX)", "nobody"), (self.acct, "nobody")):
             with self.subTest(text=text):

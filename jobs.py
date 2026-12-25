@@ -100,6 +100,11 @@ def works(user):
     return bool(user) and user["IsActive"] and user["UserType"] == "Standard"
 
 
+def why_not(user):
+    """What keeps a user from being given a record."""
+    return "a system, partner or customer login" if user["UserType"] != "Standard" else "someone whose login is off"
+
+
 class Crm:
     """Every open deal and every account, and the people who own them."""
 
