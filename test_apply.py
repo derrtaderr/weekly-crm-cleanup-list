@@ -110,6 +110,21 @@ class CheckTests(ApplyCase):
         self.approve("'=Copper ")
         self.assertIn("1 would move", self.apply())
 
+    def test_a_name_with_a_formula_after_a_semicolon_is_no_change(self):
+        odd = "Acme;=1+1;\t@x;-5"
+        self.org.get("Account", self.acct)["Name"] = self.org.get("User", self.mia)["Name"] = odd
+        rows = self.approve()
+        row = next(r for r in rows if r["record_id"] == self.acct)
+        self.assertEqual((row["name"], row["new_owner"]), ("Acme;'=1+1;'\t'@x;'-5", f"Acme;'=1+1;'\t'@x;'-5 ({self.mia})"))
+        for text in (row["name"], odd):  # as the plan has it, and as a person may type it
+            with self.subTest(text=text):
+                row.update(name=text, new_owner=f"{text} ({self.mia})")
+                self.write_plan([row])
+                self.apply()
+                self.assertIn("1 would move", self.out)
+        self.apply("--write")
+        self.assertEqual((self.code, self.owner(self.acct)), (0, self.mia), self.out)
+
 
 class NewOwnerTests(ApplyCase):
     """The new_owner cell can be replaced with a name, an email, a username or an id. It has to be one active person."""
