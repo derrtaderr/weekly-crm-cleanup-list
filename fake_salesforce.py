@@ -11,6 +11,7 @@ import json
 import re
 import socket
 import threading
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -218,20 +219,47 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, body, kind="application/json"):
+    def reply(self, status, body, kind="application/json", headers=None, cut=False):
         data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.close_connection = self.close_connection or cut
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(data) + cut))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except OSError:
+            pass  # the caller stopped waiting
 
     def handle_one(self):
         fake = self.server.fake
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        fake.hits += 1
+        fake.last_headers = self.headers
+        if fake.delay:
+            time.sleep(fake.delay)
+        kind = "SOAP" if self.path == SOAP else self.command
+        for i, (want, status, out, headers) in enumerate(fake.canned):
+            if want == kind:
+                del fake.canned[i]
+                return self.reply(status, out, headers=headers)
+        if kind in fake.holds:
+            fake.holds.remove(kind)
+            fake.held.append((self.command, self.path, body))
+            self.close_connection = True
+            return None
         with fake.lock:
             status, out = self.work(body)
-        self.reply(status, out, "text/xml; charset=UTF-8" if self.path == SOAP else "application/json")
+        if kind in fake.drops:
+            fake.drops.remove(kind)
+            self.close_connection = True
+            return None
+        cut = False
+        if kind in fake.breaks:
+            status, out, cut = fake.breaks.pop(kind)
+        return self.reply(status, out, "text/xml; charset=UTF-8" if self.path == SOAP else "application/json", cut=cut)
 
     def work(self, body):
         fake = self.server.fake
@@ -263,11 +291,38 @@ class FakeSalesforce:
     def __init__(self, org, port=0):
         self.org, self.lock, self.page_size, self.cursors = org, threading.Lock(), 2000, {}
         self.writes = []
+        self.hits, self.delay, self.canned, self.drops = 0, 0, [], []
+        self.holds, self.held, self.breaks = [], [], {}
+        self.on_write = lambda: None  # called just before each write
         self.server = Server(("127.0.0.1", port), Handler)
         self.server.fake = self
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
+
+    # `kind` below is GET, PATCH or SOAP.
+
+    def answer_next(self, kind, status, body, headers=None):
+        """Give this answer to the next call of this kind instead of doing the work."""
+        self.canned.append((kind, status, body, headers))
+
+    def drop_next(self, kind):
+        """Do the next call of this kind, then hang up without answering."""
+        self.drops.append(kind)
+
+    def hold_next(self, kind):
+        """Hang up on the next call of this kind without doing it yet. land() does it."""
+        self.holds.append(kind)
+
+    def land(self):
+        """Do the writes that were held, the way Salesforce can finish one after the caller gave up."""
+        while self.held:
+            with self.lock:
+                self.rest(*self.held.pop(0))
+
+    def break_after(self, kind, status, body, cut=False):
+        """Do the next call of this kind, then answer with this as if it had failed, or with only part of it."""
+        self.breaks[kind] = (status, body, cut)
 
     def close(self):
         self.server.shutdown()
@@ -292,6 +347,7 @@ class FakeSalesforce:
 
     def change(self, kind, rid, values):
         """Change fields on one record. A new owner moves that record and nothing that hangs off it."""
+        self.on_write()
         self.writes.append((kind, rid, values))
         row = self.org.get(kind, rid)
         if not row:

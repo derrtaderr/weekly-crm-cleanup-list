@@ -2,6 +2,7 @@
 
 Started as a copy of test_fake_salesforce.py in github.com/derrtaderr/funnel-leak-report.
 """
+import http.client
 import json
 import unittest
 import urllib.error
@@ -195,6 +196,54 @@ class WhoTests(FakeCase):
         status, body = self.ask("nope")
         self.assertEqual(status, 500)
         self.assertIn("<faultcode>sf:INVALID_SESSION_ID</faultcode>", body)
+
+
+class AwkwardMomentTests(FakeCase):
+    """The ways a real org can leave a caller not knowing what happened."""
+
+    def setUp(self):
+        super().setUp()
+        self.acct = self.org.add("Account", Name="Acme")
+        self.new = self.org.add("User", Name="New")
+
+    def write(self):
+        return self.call("PATCH", f"/services/data/v68.0/sobjects/Account/{self.acct}", {"OwnerId": self.new})
+
+    def moved(self):
+        return self.org.get("Account", self.acct)["OwnerId"] == self.new
+
+    def test_an_answer_can_be_given_without_doing_the_work(self):
+        self.sf.answer_next("PATCH", 503, "busy")
+        self.assertEqual((self.write(), self.moved()), ((503, "busy"), False))
+
+    def test_a_write_can_land_and_the_line_go_dead(self):
+        self.sf.drop_next("PATCH")
+        with self.assertRaises(OSError):
+            self.write()
+        self.assertTrue(self.moved())
+
+    def test_a_write_can_land_after_the_caller_gave_up(self):
+        self.sf.hold_next("PATCH")
+        with self.assertRaises(OSError):
+            self.write()
+        self.assertFalse(self.moved())
+        self.sf.land()
+        self.assertTrue(self.moved())
+
+    def test_a_write_can_land_and_still_answer_with_a_readable_error(self):
+        self.sf.break_after("PATCH", 500, [{"errorCode": "UNKNOWN_EXCEPTION", "message": "oops", "fields": []}])
+        status, body = self.write()
+        self.assertEqual((status, json.loads(body)[0]["errorCode"], self.moved()), (500, "UNKNOWN_EXCEPTION", True))
+
+    def test_an_answer_can_be_cut_off(self):
+        self.sf.break_after("PATCH", 200, "{", cut=True)
+        with self.assertRaises(http.client.IncompleteRead):
+            self.write()
+        self.assertTrue(self.moved())
+
+    def test_something_can_happen_just_before_a_write(self):
+        self.sf.on_write = lambda: self.org.delete("Account", self.acct)
+        self.assertEqual(self.write()[0], 404)
 
 
 if __name__ == "__main__":
