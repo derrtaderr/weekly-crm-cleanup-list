@@ -33,5 +33,51 @@ class WhoLeftTests(CrmCase):
                          [("Ana", "D1"), ("Ana", "D2"), ("Ana", "B2"), ("Cy", "A1")])
 
 
+class DealSuggestionTests(CrmCase):
+    """The account's owner, then up the manager chain, then nobody. Never a default."""
+
+    def setUp(self):
+        super().setUp()
+        self.mia = self.user("Mia")
+        self.ana = self.gone("Ana", ManagerId=self.mia)
+
+    def suggested(self, account_owner=None):
+        self.deal("Renewal", self.account("Harbor", account_owner) if account_owner else None, self.ana)
+        h = next(h for h in self.read().handovers() if h.kind == "Opportunity")
+        return h.new and h.new["Name"], h.why
+
+    def test_the_accounts_owner(self):
+        self.assertEqual(self.suggested(self.user("Bo")), ("Bo", "Owns the account."))
+
+    def test_the_manager_when_the_account_is_theirs_too(self):
+        self.assertEqual(self.suggested(self.ana), ("Mia", "Manager of Ana."))
+
+    def test_the_manager_when_there_is_no_account(self):
+        self.assertEqual(self.suggested(), ("Mia", "Manager of Ana."))
+
+    def test_an_account_owner_who_is_not_a_person(self):
+        self.assertEqual(self.suggested(self.user("Robot", UserType="AutomatedProcess"))[0], "Mia")
+
+    def test_a_manager_who_also_left(self):
+        self.org.get("User", self.mia).update(IsActive=False, ManagerId=self.user("Vera"))
+        self.assertEqual(self.suggested(), ("Vera", "Nearest active manager above Ana."))
+
+    def test_a_manager_who_is_not_a_person_is_passed_over(self):
+        self.org.get("User", self.mia).update(UserType="AutomatedProcess", ManagerId=self.user("Vera"))
+        self.assertEqual(self.suggested()[0], "Vera")
+
+    def test_nobody_left_to_suggest(self):
+        self.org.get("User", self.mia)["IsActive"] = False
+        self.assertEqual(self.suggested(), (None, "No active account owner and no active manager. A person has to choose."))
+
+    def test_managers_in_a_circle(self):
+        self.org.get("User", self.mia).update(IsActive=False, ManagerId=self.ana)
+        self.assertIsNone(self.suggested()[0])
+
+    def test_a_manager_you_can_not_see(self):
+        self.org.hide(self.mia)
+        self.assertIsNone(self.suggested()[0])
+
+
 if __name__ == "__main__":
     unittest.main()
