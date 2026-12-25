@@ -334,7 +334,8 @@ def write_rows(sf, log, user, approved):
             break
     print(f"\n{tally(count, KINDS)}")
     if count["moved"] or count["found"] or count["not checked"]:
-        print("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.")
+        print("Contacts, leads and tasks stay with the person who left. left_behind.csv names them. Save a copy: once someone has no open deals "
+              "and no accounts, the next list leaves them out.")
     if log.entries:
         print(f"Undo record: {log.path}")
     return 1 if set(count) - {"moved", "found", "already done"} else 0
