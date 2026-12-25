@@ -84,7 +84,7 @@ class Crm:
         return sorted(found, key=lambda h: (by_name(h.person), h.kind == "Account", by_name(h.row)))
 
     def _suggest_for_deal(self, deal, person):
-        account = self.accounts.get(deal.get("AccountId"))
+        account = self.accounts.get(deal["AccountId"])
         owner = account and self.users.get(account["OwnerId"])
         if works(owner):
             return owner, "Owns the account."
