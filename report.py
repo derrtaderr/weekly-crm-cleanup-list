@@ -1,5 +1,6 @@
 """The files a person reads: the owner plan to approve, the list itself, and what stays behind."""
 import re
+from collections import Counter
 from itertools import groupby
 
 from jobs import day
@@ -16,13 +17,13 @@ def person(user):
     return f"{user['Name']} ({user['Id']})" if user else ""
 
 
-def plan_rows(crm, org, plan_id):
+def plan_rows(crm, change, org, plan_id):
     """One row for each record that needs a new owner."""
     late = {s.row["Id"]: s.days for s in crm.stale()}
     for h in crm.handovers():
         r, days = h.row, late.get(h.row["Id"])
         account = crm.accounts.get(r.get("AccountId")) or {}
-        cells = {"type": KIND[h.kind], "name": r["Name"], "account": account.get("Name"), "close_date": r.get("CloseDate"),
+        cells = {"status": change.status(f"owner:{r['Id']}"), "type": KIND[h.kind], "name": r["Name"], "account": account.get("Name"), "close_date": r.get("CloseDate"),
                  "current_owner": h.person["Name"], "new_owner": person(h.new), "why": h.why, "undo": f"Normally can't be undone. {h.person['Name']}{OFF}",
                  "note": f"Also {count(days, 'day')} past its close date." if days else "", "record_id": r["Id"], "owner_id": h.person["Id"],
                  "org_id": org, "plan_id": plan_id}
@@ -42,10 +43,52 @@ def ref(row):
     return f"**{md(row['Name'])}** ({row['Id']})"
 
 
-def markdown(crm, org_name):
+def shown(crm, change):
+    """How many items the list shows as new and as still open. A stale deal of someone who left is shown once, with that person."""
+    keys = ([f"owner:{h.row['Id']}" for h in crm.handovers()] + [f"stale:{s.row['Id']}" for s in crm.stale() if not s.owner_left]
+            + [f"twin:{t.row['Id']}" for t in crm.twins()])
+    old = sum(k in change.since for k in keys)
+    return len(keys) - old, old
+
+
+def fixed(change):
+    """One line for each fixed record. A closed deal may have been on the list for two reasons."""
+    return list(dict.fromkeys((f.key.split(":")[1], f.name, f.why) for f in change.fixed))
+
+
+def since(crm, change):
+    if not change.last:
+        return "This is the first run, so there is nothing to compare with."
+    new, old = shown(crm, change)
+    unsure = f", {len(unseen(change))} can't tell" if change.unsure else ""
+    return f"Since the last run on {change.last}: {new} new, {old} still open, {len(fixed(change))} fixed{unsure}."
+
+
+def unseen(change):
+    return list(dict.fromkeys((u.key.split(":")[1], u.name) for u in change.unsure))
+
+
+def summary(crm, change):
+    """The list in a few lines."""
+    handovers, twins = crm.handovers(), Counter(t.how for t in crm.twins())
+    kinds, who = Counter(h.kind for h in handovers), len({h.person["Id"] for h in handovers})
+    return [f"People who left: {who} {'person' if who == 1 else 'people'} with {count(kinds['Opportunity'], 'open deal')} and "
+            f"{count(kinds['Account'], 'account')}", f"Stale deals: {sum(not s.owner_left for s in crm.stale())}",
+            f"Duplicate accounts: {twins['likely']} likely, {twins['possible']} possible", since(crm, change)]
+
+
+def markdown(crm, change, org_name):
     """The list itself."""
-    out = [f"# CRM cleanup list, {crm.today}", f"For {md(org_name)}."]
-    out += ["## 1. People who left", *people(crm)] + ["## 2. Stale deals", *stale_deals(crm)] + ["## 3. Duplicate accounts", *duplicates(crm)]
+    def tag(key):
+        said = change.status(key)
+        return f" *{said[0].upper()}{said[1:]}.*" if said else ""
+    out = [f"# CRM cleanup list, {crm.today}", f"For {md(org_name)}. {since(crm, change)}"]
+    out += ["## 1. People who left", *people(crm, tag), "## 2. Stale deals", *stale_deals(crm, tag), "## 3. Duplicate accounts", *duplicates(crm, tag)]
+    if change.fixed:
+        out += ["## Fixed since the last run", "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in fixed(change))]
+    if change.unsure:
+        out += ["## Can't tell", "These were on the last list. Their records were deleted for good, or your Salesforce user can't see them or their "
+                "owner any more, so they aren't called fixed.", "\n".join(f"- **{md(name)}** ({rid})" for rid, name in unseen(change))]
     hidden = len(crm.hidden_owner())
     if hidden:
         out += ["## Owners you can't see", f"{count(hidden, 'record')} {'has' if hidden == 1 else 'have'} an owner your Salesforce user can't see. "
@@ -53,14 +96,14 @@ def markdown(crm, org_name):
     return "\n\n".join(out) + "\n"
 
 
-def people(crm):
+def people(crm, tag):
     handovers = crm.handovers()
     stays, late = crm.left_behind(handovers), {s.row["Id"]: s.days for s in crm.stale()}
     for _, records in groupby(handovers, key=lambda h: h.person["Id"]):
         records = list(records)
         who = records[0].person
         yield f"### {md(who['Name'])}"
-        yield "\n".join(handover(h, late.get(h.row["Id"])) for h in records)
+        yield "\n".join(handover(h, late.get(h.row["Id"])) + tag(f"owner:{h.row['Id']}") for h in records)
         yield f"Moving these normally can't be undone. {md(who['Name'])}{OFF}"
         yield behind(who, stays[who["Id"]])
     if not handovers:
@@ -87,22 +130,23 @@ def behind(who, rows):
     return f"Stays with {md(who['Name'])}, because this tool doesn't move it: {', '.join(parts)}."
 
 
-def stale_deals(crm):
+def stale_deals(crm, tag):
     deals = [s for s in crm.stale() if not s.owner_left]
     for _, theirs in groupby(deals, key=lambda s: s.rep and s.rep["Id"]):
         theirs = list(theirs)
         rep = theirs[0].rep
         yield "### " + (md(rep["Name"]) + ("" if rep["IsActive"] else " (login is off)") if rep else "Someone you can't see")
-        yield "\n".join(f"- {ref(s.row)}, {count(s.days, 'day')} past its close date ({s.row['CloseDate']}). {s.question}" for s in theirs)
+        yield "\n".join(f"- {ref(s.row)}, {count(s.days, 'day')} past its close date ({s.row['CloseDate']}). {s.question}{tag('stale:' + s.row['Id'])}"
+                        for s in theirs)
     if not deals:
         yield "Nothing here."
 
 
-def duplicates(crm):
+def duplicates(crm, tag):
     twins = crm.twins()
     for how, pairs in groupby(twins, key=lambda t: t.how):
         yield f"### {how.capitalize()}"
-        yield "\n".join(f"- **{md(t.row['Name'])}** and **{md(t.other['Name'])}**. {t.why}\n  - {facts(crm, t.row)}\n  - {facts(crm, t.other)}"
+        yield "\n".join(f"- **{md(t.row['Name'])}** and **{md(t.other['Name'])}**. {t.why}{tag('twin:' + t.row['Id'])}\n  - {facts(crm, t.row)}\n  - {facts(crm, t.other)}"
                         for t in pairs)
     if not twins:
         yield "Nothing here."

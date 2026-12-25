@@ -124,5 +124,52 @@ class ListFileTests(ReportCase):
         self.assertNotIn("\n# Big", md)
 
 
+class StatusTests(ReportCase):
+    def test_the_first_run_says_so(self):
+        self.account("Harbor", self.ana)
+        said = self.list()
+        for text in (said, self.text("list.md")):
+            self.assertIn("This is the first run, so there is nothing to compare with.", text)
+        self.assertEqual(self.rows()[0]["status"], "")
+
+    def test_the_next_run_says_what_changed(self):
+        acct = self.account("Harbor", self.ana)
+        fixed = self.account("Copper", self.ana)
+        hidden = self.account("Ridge", self.ana)
+        self.list("2026-12-14")
+        self.org.get("Account", fixed)["OwnerId"] = self.bo
+        self.org.hide(hidden)
+        self.deal("Renewal", None, self.bo, CloseDate="2026-12-01")
+        said, md = self.list(), self.text("list.md")
+        for text in (said, md):
+            self.assertIn("Since the last run on 2026-12-14: 1 new, 1 still open, 1 fixed, 1 can't tell.", text)
+        self.assertIn(f"- Account **Harbor** ({acct}). New owner: **you choose**. Nobody active with open deals there and no active manager. "
+                      "A person has to choose. *Still open since 2026-12-14.*", md)
+        self.assertIn("Is this still alive? *New.*", md)
+        self.assertIn(f"## Fixed since the last run\n\n- **Copper** ({fixed}): now with Bo Diaz", md)
+        self.assertIn(f"## Can't tell\n\nThese were on the last list. Their records were deleted for good, or your Salesforce user can't see "
+                      f"them or their owner any more, so they aren't called fixed.\n\n- **Ridge** ({hidden})", md)
+        self.assertEqual(self.rows()[0]["status"], "still open since 2026-12-14")
+
+    def test_a_deal_with_two_problems_is_counted_once(self):
+        deal = self.deal("Renewal", None, self.ana, CloseDate="2026-12-01")
+        self.assertIn("Stale deals: 0", self.list("2026-12-14"))
+        self.assertIn("0 new, 1 still open", self.list())
+        self.org.get("Opportunity", deal).update(IsClosed=True, IsWon=True)
+        self.assertIn("0 new, 0 still open, 1 fixed", self.list("2026-12-28"))
+        self.assertEqual(self.text("list.md").count("closed as won"), 1)
+
+    def test_the_summary(self):
+        self.account("Harbor", self.ana)
+        self.deal("Renewal", None, self.ana)
+        for i in "AB":
+            self.account(i, self.bo, Website="ridge.example")
+        self.deal("Late", None, self.bo, CloseDate="2026-12-01")
+        said = self.list()
+        for line in ("Cleanup list for Demo Org, 2026-12-21", "People who left: 1 person with 1 open deal and 1 account", "Stale deals: 1",
+                     "Duplicate accounts: 1 likely, 0 possible", f"Read {self.path('c/list.md')}"):
+            self.assertIn(line + "\n", said)
+
+
 if __name__ == "__main__":
     unittest.main()

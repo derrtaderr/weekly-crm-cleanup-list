@@ -15,16 +15,23 @@ import files
 import jobs
 import report
 import salesforce
-from salesforce import Problem
+import weekly
+from salesforce import Problem, clean
 
 
 def cmd_list(args):
     sf = salesforce.connect()
     me = sf.whoami()
+    out = {name: os.path.join(args.out, name) for name in ("list.md", "owner_plan.csv", "last_run.json")}
+    last = weekly.load(out["last_run.json"], me["org"], args.today)
     crm = jobs.Crm(sf, args.today)
+    change = weekly.compare(crm, last)
+    text = report.markdown(crm, change, me["org_name"])  # reads what stays behind, so do it before any file changes
     os.makedirs(args.out, exist_ok=True)
-    files.save(os.path.join(args.out, "list.md"), report.markdown(crm, me["org_name"]))
-    files.save_csv(os.path.join(args.out, "owner_plan.csv"), report.PLAN, report.plan_rows(crm, me["org"], uuid.uuid4().hex[:12]))
+    files.save(out["list.md"], text)
+    files.save_csv(out["owner_plan.csv"], report.PLAN, report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))
+    weekly.save(out["last_run.json"], me["org"], args.today, change)
+    print("\n".join([f"Cleanup list for {clean(me['org_name'])}, {args.today}", *report.summary(crm, change), "", f"Read {out['list.md']}"]))
     return 0
 
 

@@ -15,6 +15,7 @@ KEEP = 30  # days to remember an item nobody can see any more
 
 @dataclass
 class Fixed:
+    key: str
     name: str
     why: str
 
@@ -30,7 +31,7 @@ class Unsure:
 @dataclass
 class Change:
     """This run next to the last one. Items are known by a key: the job, then the record's id."""
-    first: bool
+    last: str  # the date of the last run, or None on the first one
     items: dict  # everything open now, by key
     since: dict = field(default_factory=dict)  # key to the date it was first seen, for what was open last time too
     fixed: list = field(default_factory=list)
@@ -41,7 +42,7 @@ class Change:
         return {key: item["name"] for key, item in self.items.items()}
 
     def status(self, key):
-        if self.first:
+        if not self.last:
             return ""
         return f"still open since {self.since[key]}" if key in self.since else "new"
 
@@ -55,7 +56,7 @@ def problems(crm):
 
 
 def load(path, org, today):
-    """The items of the last run, or None if there was none."""
+    """The last run, or None if there was none."""
     if not os.path.exists(path):
         return None
     try:
@@ -75,7 +76,7 @@ def load(path, org, today):
         raise Problem(f"{path} is from another Salesforce org. Use another folder for this one.")
     if date > today:
         raise Problem(f"The last run was on {date}, which is after {today}. Check the date, or use another folder.")
-    return items
+    return {"date": str(date), "items": items}
 
 
 def save(path, org, today, change):
@@ -85,9 +86,9 @@ def save(path, org, today, change):
 
 
 def compare(crm, last):
-    change = Change(first=last is None, items=problems(crm))
+    change = Change(last=last and last["date"], items=problems(crm))
     gone = {}
-    for key, item in (last or {}).items():
+    for key, item in (last["items"] if last else {}).items():
         if key in change.items:
             change.since[key] = item["since"]
         else:
@@ -96,7 +97,7 @@ def compare(crm, last):
     for key, item in gone.items():
         why = look.why(key, item)
         if why:
-            change.fixed.append(Fixed(item["name"], why))
+            change.fixed.append(Fixed(key, item["name"], why))
         elif (crm.today - day(item["seen"])).days <= KEEP:
             change.unsure.append(Unsure(key, item["name"], item))
     return change
