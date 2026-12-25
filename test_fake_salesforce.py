@@ -249,5 +249,24 @@ class AwkwardMomentTests(FakeCase):
         self.assertEqual(self.write()[0], 404)
 
 
+class FrozenLoginTests(FakeCase):
+    """Measured on a developer org on 2026-12-24: UserLogin.IsFrozen can be read by an admin, and some users have no row."""
+
+    def frozen(self):
+        code, page = self.soql("SELECT UserId, IsFrozen FROM UserLogin")
+        return code, page
+
+    def test_a_frozen_user_is_still_active(self):
+        ana = self.org.add("User", Name="Ana")
+        self.org.freeze(ana)
+        code, page = self.frozen()
+        self.assertEqual((code, {r["UserId"]: r["IsFrozen"] for r in page["records"]}[ana], self.org.get("User", ana)["IsActive"]), (200, True, True))
+
+    def test_logins_can_be_kept_from_a_user(self):  # assumed: a developer org was only read as an admin
+        self.org.no_access.add("UserLogin")
+        code, page = self.frozen()
+        self.assertEqual((code, page[0]["errorCode"]), (400, "INVALID_TYPE"))
+
+
 if __name__ == "__main__":
     unittest.main()
