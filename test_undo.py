@@ -1,7 +1,10 @@
 """Undo: gives a record back only when this tool moved it and nobody has touched it since. Salesforce normally refuses."""
+import errno
 import os
 import unittest
+from unittest import mock
 
+import undo_record
 from test_apply import ApplyCase
 
 
@@ -162,6 +165,99 @@ class ScopeTests(UndoCase):
         self.assertEqual(self.owner(self.acct), self.bo, self.out)
         self.undo("--write", "--all")
         self.assertEqual((self.code, self.owner(self.acct)), (0, self.ana), self.out)
+
+
+class UnknownUndoTests(UndoCase):
+    """Undo is a write too: saved before it is sent, looked up when the answer is lost, never sent again blind."""
+
+    def setUp(self):
+        super().setUp()
+        self.allow()
+
+    def one(self):
+        return self.undo("--write", "--only", self.acct)
+
+    def test_the_intent_is_saved_before_the_write(self):
+        seen = []
+        self.fake.on_write = lambda: seen.append(self.state(self.acct))
+        self.one()
+        self.assertEqual((seen, self.state(self.acct)), ([["undoing"]], ["undone"]))
+
+    def test_a_lost_answer_is_looked_up(self):
+        self.fake.drop_next("PATCH")
+        said = self.one()
+        self.assertEqual((self.code, len(self.fake.writes), self.state(self.acct)), (0, 1, ["undone"]), said)
+
+    def test_a_write_that_can_still_land_stops_undo_and_apply(self):
+        self.fake.hold_next("PATCH")
+        said = self.undo("--write")
+        self.assertEqual((self.code, self.fake.writes, self.state(self.acct), self.state(self.deal_id)), (1, [], ["undoing"], ["done"]))
+        self.assertIn(f"account {self.acct}: UNKNOWN. ", said)
+        self.assertIn("may still finish", said)
+        for run in (lambda: self.undo("--write"), lambda: self.apply("--write")):
+            run()
+            self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
+            self.assertIn(f"UNKNOWN: account {self.acct}. An earlier run got no clear answer", self.out)
+        self.fake.land()
+        self.undo("--write")
+        self.assertEqual((self.code, self.state(self.acct), self.owner(self.deal_id)), (0, ["undone"], self.ana), self.out)
+
+    def test_one_that_never_landed_can_be_tried_again_after_the_wait(self):
+        self.fake.answer_next("PATCH", 503, "busy")
+        self.one()
+        with mock.patch.object(undo_record, "WAIT", 0):
+            said = self.one()
+        self.assertEqual((self.code, self.owner(self.acct), self.state(self.acct)), (0, self.ana, ["undone"]), said)
+        self.assertIn("0 found in Salesforce, 1 not written, 0 unknown", said)
+
+    def test_a_person_who_changed_it_during_the_wait_is_respected(self):
+        self.fake.answer_next("PATCH", 503, "busy")
+        self.one()
+        self.org.get("Account", self.acct)["OwnerId"] = self.user("Cy")
+        with mock.patch.object(undo_record, "WAIT", 0):
+            said = self.one()
+        self.assertEqual((self.code, self.fake.writes, self.state(self.acct)), (1, [], ["kept"]))
+        self.assertIn("Someone gave it another owner since", said)
+
+    def test_a_record_that_went_out_of_sight_stays_open(self):
+        self.fake.on_write = lambda: self.org.hide(self.acct)
+        self.fake.drop_next("PATCH")
+        self.one()
+        self.assertEqual((self.code, self.state(self.acct)), (1, ["undoing"]))
+
+    def test_automation_that_gives_it_to_someone_else_at_once(self):
+        real = self.fake.change
+
+        def change(*args):
+            real(*args)
+            self.org.get("Account", self.acct)["OwnerId"] = self.bo
+        self.fake.change = change
+        said = self.one()
+        self.assertEqual((self.code, self.state(self.acct)), (1, ["kept"]))
+        self.assertIn("NOT UNDONE. Salesforce took the change, but the record doesn't show the old owner. Look at the record.", said)
+
+    def test_a_dry_run_sends_nothing_after_an_unfinished_undo(self):
+        self.fake.hold_next("PATCH")
+        self.one()
+        self.undo()
+        self.assertEqual((self.code, self.fake.writes), (1, []))
+        self.assertIn("UNKNOWN", self.out)
+
+    def test_a_full_disk_after_the_write(self):
+        real, calls = os.fsync, []
+
+        def fsync(f):
+            calls.append(f)
+            if len(calls) == 2:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(f)
+        with mock.patch.object(os, "fsync", fsync):
+            said = self.one()
+        self.assertEqual((self.code, self.owner(self.acct)), (1, self.ana))
+        self.assertIn("Salesforce made the change, but it isn't in the undo record.", said)
+        self.assertNotIn("NOT UNDONE", said)
+        self.one()
+        self.assertEqual((self.code, self.fake.writes, self.state(self.acct)), (0, [], ["undone"]))
 
 
 if __name__ == "__main__":
