@@ -105,5 +105,45 @@ class QueryTests(CrmCase):
         self.assertEqual([r["Subject"] for r in rows], ["False"])
 
 
+class IncompleteReadTests(CrmCase):
+    """A short list shown as the whole list would call problems fixed, so it has to stop the run."""
+
+    def refused(self, *pages):
+        for body in pages:
+            self.fake.answer_next("GET", 200, body)
+        with self.assertRaises(sf.Problem) as c:
+            sf.connect().query("SELECT Id FROM Account")
+        return str(c.exception)
+
+    def test_fewer_rows_than_salesforce_counted(self):
+        self.assertIn("1 of 2", self.refused({"totalSize": 2, "done": True, "records": [{"Id": "a"}]}))
+
+    def test_a_page_that_is_not_the_last_but_has_no_next_one(self):
+        self.refused({"totalSize": 1, "done": False, "records": [{"Id": "a"}]})
+        self.refused({"totalSize": 1, "records": [{"Id": "a"}]})
+
+    def test_an_answer_without_a_count(self):
+        self.refused({"done": True, "records": []})
+
+    def test_a_second_page_that_fails(self):
+        self.fake.answer_next("GET", 200, {"totalSize": 2, "done": False, "records": [{"Id": "a"}],
+                                           "nextRecordsUrl": "/services/data/v68.0/query/01g000000000000009-1"})
+        with self.assertRaises(sf.Problem):
+            sf.connect().query("SELECT Id FROM Account")
+
+    def test_an_answer_that_is_something_else(self):
+        for body in ([], {}, "null", {"records": None}, {"records": [1]}, '"text"', "<html>Log in</html>"):
+            with self.subTest(body=body):
+                self.assertIn("isn't an answer", self.refused(body))
+        self.fake.answer_next("GET", 200, {"totalSize": 1, "done": True, "records": [{"Name": "no id"}]})
+        with self.assertRaises(sf.Problem):
+            sf.connect().find("Account", ["Name"], "Name", ["x"])
+
+    def test_the_next_page_is_only_ever_asked_of_the_same_address(self):
+        for path in ("@evil.example/x", ".evil.example/x", "https://evil.example/x", "/other"):
+            with self.subTest(path=path):
+                self.refused({"totalSize": 2, "done": False, "records": [{"Id": "a"}], "nextRecordsUrl": path})
+
+
 if __name__ == "__main__":
     unittest.main()

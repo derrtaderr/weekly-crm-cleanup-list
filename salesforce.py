@@ -7,6 +7,7 @@ import json
 import os
 import re
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -67,17 +68,26 @@ class Salesforce:
     def _send(self, method, path, body=None, headers=None):
         req = urllib.request.Request(self.url + path, data=body, method=method, headers=headers or {})
         req.add_header("Authorization", f"Bearer {self._token}")
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return r.read()
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            e.close()
+            raise Problem(f"Salesforce couldn't answer (HTTP {e.code}). Try again later.", unsure=True) from None
 
     def query(self, soql, deleted=False):
         """Every row of a query, across all its pages. With `deleted`, also records in the recycle bin."""
         path = f"/services/data/v{API}/query{'All' if deleted else ''}?" + urllib.parse.urlencode({"q": soql})
-        rows = []
-        while path:
-            page = json.loads(self._send("GET", path))
-            rows += page["records"]
-            path = page.get("nextRecordsUrl")
+        rows, page = [], {}
+        while page.get("done") is not True:
+            page = parsed(self._send("GET", path))
+            part, total, path = page.get("records"), page.get("totalSize"), page.get("nextRecordsUrl")
+            if (not isinstance(part, list) or not all(isinstance(r, dict) for r in part) or not isinstance(total, int)
+                    or page.get("done") is not True and not str(path).startswith("/services/data/")):
+                raise not_an_answer()
+            rows += part
+        if len(rows) != total:
+            raise Problem(f"Salesforce sent {len(rows)} of {total} records, so the list would be short. Run it again.", stop=True)
         return rows
 
     def find(self, kind, fields, field, values, also=None, deleted=False):
@@ -86,8 +96,25 @@ class Salesforce:
         for i in range(0, len(values), 100):
             where = f"{field} IN ({', '.join(map(quote, values[i:i + 100]))})" + (f" AND {also}" if also else "")
             for r in self.query(f"SELECT Id, {', '.join(fields)} FROM {kind} WHERE {where}", deleted):
+                if "Id" not in r:
+                    raise not_an_answer()
                 rows[r["Id"]] = r
         return list(rows.values())
+
+
+def parsed(body):
+    """The JSON object in an answer."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        raise not_an_answer()
+    return answer
+
+
+def not_an_answer():
+    return Problem("Salesforce sent something that isn't an answer. Check SF_INSTANCE_URL.", unsure=True)
 
 
 def connect():
