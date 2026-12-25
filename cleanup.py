@@ -60,9 +60,9 @@ def cmd_list(args):
         wrote[name] = files.save_csv(out[name], CSVS[name], rows)
     weekly.save(out["last_run.json"], me["org"], args.today, change, wrote)
     print(f"Read {out['list.md']}")
+    for line in report.not_known([h.new for h in crm.handovers()] + change.owners):
+        print(line)
     if crm.handovers():
-        for line in report.not_known(h.new for h in crm.handovers()):
-            print(line)
         plan = out["owner_plan.csv"]
         print(f"To give records a new owner, type yes next to them in {plan}. Then run:\npython3 cleanup.py apply {shlex.quote(plan)}")
     return 0

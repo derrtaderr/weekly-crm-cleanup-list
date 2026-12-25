@@ -38,6 +38,7 @@ class Change:
     since: dict = field(default_factory=dict)  # key to the date it was first seen, for what was open last time too
     fixed: list = field(default_factory=list)
     unsure: list = field(default_factory=list)
+    owners: list = field(default_factory=list)  # the people who own a record now that counts as fixed because of them
 
     @property
     def names(self):
@@ -103,6 +104,7 @@ def compare(crm, last):
             change.fixed.append(Fixed(key, item["name"], why))
         elif (crm.today - day(item["seen"])).days <= KEEP:
             change.unsure.append(Unsure(key, item["name"], why, item))
+    change.owners = look.owners
     return change
 
 
@@ -110,7 +112,7 @@ class Look:
     """What became of items that are no longer on the list."""
 
     def __init__(self, crm, gone):
-        self.crm = crm
+        self.crm, self.owners = crm, []
         ids = {key.split(":")[1] for key in gone} | {item["other"] for item in gone.values() if "other" in item}
         deals, accounts = ({i for i in ids if kind_of(i) == kind} for kind in ("Opportunity", "Account"))
         self.closed = by_id(crm.sf.find("Opportunity", ["IsWon"], "Id", deals - set(crm.deals), also="IsClosed = true"))
@@ -133,7 +135,10 @@ class Look:
         if not owner:
             return False, UNSEEN
         why_not = jobs.why_not(owner)
-        return not why_not, f"now with {owner['Name']}" + (f", {why_not}" if why_not else "")
+        if why_not:
+            return False, f"now with {owner['Name']}, {why_not}"
+        self.owners.append(owner)
+        return True, f"now with {owner['Name']}" + (". Couldn't check whether that login is frozen" if owner["unsure"] else "")
 
     def _twin(self, *pair):
         if self.deleted & set(pair):
