@@ -66,6 +66,10 @@ class SpreadsheetTests(FileCase):
         self.put(b"approve,name\r\n,\r\n , \r\n\r\nyes,Acme\r\n,,,,\r\n")
         self.assertEqual([r["name"] for _, r in files.read_csv(self.path, ["approve"], "")], ["Acme"])
 
+    def test_a_cell_that_is_too_long_is_a_plain_line(self):
+        self.put(b"a,b\n1,2\n1," + b"x" * 200000 + b"\n")
+        self.assertRegex(self.problem(files.read_csv, self.path, ["a"], ""), r"plan.csv line 3 can't be read: field larger than field limit")
+
     def test_a_missing_column_is_named(self):
         self.put(b"approve\r\nyes\r\n")
         self.assertIn("no name column. Run list again.", self.problem(files.read_csv, self.path, ["approve", "name"], "Run list again."))

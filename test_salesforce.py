@@ -125,6 +125,21 @@ class IncompleteReadTests(CrmCase):
     def test_an_answer_without_a_count(self):
         self.refused({"done": True, "records": []})
 
+    def test_a_record_without_a_field_that_was_asked_for(self):
+        self.account("Harbor", self.gone("Ana"))
+        real = self.fake.rest
+        for field in ("Id", "OwnerId", "Name"):
+            def rest(*args, field=field):
+                status, page = real(*args)
+                for r in page["records"] if isinstance(page, dict) else ():
+                    r.pop(field, None)
+                return status, page
+            with self.subTest(field=field):
+                self.fake.rest = rest
+                self.list()
+                self.assertEqual(self.code, 1)
+                self.assertIn("Salesforce sent something that isn't an answer.", self.out)
+
     def test_a_second_page_that_fails(self):
         self.fake.answer_next("GET", 200, {"totalSize": 2, "done": False, "records": [{"Id": "a"}],
                                            "nextRecordsUrl": "/services/data/v68.0/query/01g000000000000009-1"})
