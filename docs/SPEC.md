@@ -83,7 +83,7 @@ are not handed over in this version.
 
 **Who can be given a record.** An active Standard user whose login isn't frozen. Admins often freeze a login some time before they
 switch it off. This holds for every suggestion and for a name typed into the plan. A user with no `UserLogin` row is not
-known to be frozen. That is normal, and so is a user of this tool who may not read `UserLogin` at all. Either way the tool names the people whose
+known to be frozen. The person who runs the tool may also not be allowed to read `UserLogin` at all. Either way the tool names the people whose
 login it couldn't check, but only where it matters: the suggested owners, the owners who made a record count as fixed, and the new owners in a
 dry run. Any other failure of that read stops the run.
 
