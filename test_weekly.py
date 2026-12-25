@@ -1,5 +1,6 @@
 """New, still open or fixed since the last run. Fixed is said only when it was seen."""
 import datetime as dt
+import os
 import unittest
 
 import jobs
@@ -107,7 +108,7 @@ class FixedTests(WeeklyCase):
                 self.org.tables["Account"].clear()
                 pair = self.two()
                 self.assertEqual(self.after(lambda: self.org.delete("Account", pair[gone])), {"New": "one of the two was merged or deleted"})
-                self.week(NEXT_WEEK)
+                os.unlink(self.file)
 
     def test_two_accounts_that_no_longer_look_the_same(self):
         old, new = self.two()
@@ -150,7 +151,7 @@ class CanNotTellTests(WeeklyCase):
                 pair = [self.account(n, self.bo, Website="ridge.example", CreatedDate=f"202{y}-01-01T00:00:00.000+0000")
                         for y, n in enumerate(("Old", "New"))]
                 self.assertEqual(self.hidden_since(pair[i]), ["New"])
-                self.week(TODAY + dt.timedelta(60))
+                os.unlink(self.file)
 
     def test_a_record_deleted_for_good(self):
         acct = self.account("Harbor", self.ana)
@@ -196,6 +197,34 @@ class CanNotTellTests(WeeklyCase):
                 self.week()
         with open(self.file) as f:
             self.assertEqual(f.read(), before)
+
+
+class LastRunFileTests(WeeklyCase):
+    def refused(self, today=TODAY, org=None):
+        with self.assertRaises(salesforce.Problem) as c:
+            weekly.load(self.file, org or self.org.id, today)
+        return str(c.exception)
+
+    def test_a_file_from_another_org(self):
+        self.week()
+        self.assertIn("another Salesforce org", self.refused(org=self.org.new_id("Organization")))
+
+    def test_a_run_dated_before_the_last_one(self):
+        # An earlier today would make a passed close date look fixed.
+        self.week()
+        self.assertIn("2026-12-21", self.refused(LAST_WEEK))
+
+    def test_a_file_that_is_damaged_or_something_else(self):
+        self.account("Harbor", self.ana)
+        self.week()
+        with open(self.file) as f:
+            good = f.read()
+        for text in ("", good[:-20], "[]", "{}", '{"tool": "x"}', good.replace('"since"', '"sinc"'), good.replace("owner:001", "owner:00Z"),
+                     good.replace('"seen": "2026', '"seen": "soon')):
+            with self.subTest(text=text[:30]):
+                with open(self.file, "w") as f:
+                    f.write(text)
+                self.assertIn("Move it away to start over", self.refused())
 
 
 if __name__ == "__main__":
