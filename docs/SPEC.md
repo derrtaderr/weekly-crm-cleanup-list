@@ -115,7 +115,7 @@ After the write the record is read back. "Moved and checked" means the new owner
 close date are what they were. For an account, its open deals still have the owners they had.
 
 **9. The undo record.** One line is forced to disk before each write and one after it. It holds ids only. The states are
-`writing`, `done`, `not written`, `undoing` and `undone`. Lost answers, unfinished runs, other people's runs, damaged files and
+`writing`, `not written`, `done`, `undoing`, `kept` (giving it back didn't work) and `undone`. Lost answers, unfinished runs, other people's runs, damaged files and
 two runs at once are handled as in `funnel-leak-report`.
 
 If a write got no clear answer and the change isn't there, the run stops and says `UNKNOWN`. Nothing is written until
@@ -147,6 +147,8 @@ The token goes only to `SF_INSTANCE_URL`, only over https, and redirects are ref
 - **Undo covers the last plan** unless told otherwise. The design doesn't say.
 - **A person who left and owns only contacts, leads or tasks isn't listed.** That is the design's rule. It means they
   drop off the list once their deals and accounts are moved. `apply` and the README say so.
+- **An undo that can't be read back stays open.** Salesforce said yes, but the record is out of sight. It is neither
+  "undone" nor "not undone", so the next run looks again.
 
 ## Known limits
 
@@ -167,7 +169,9 @@ No network and no account needed.
 | Files | `python3 -m unittest test_files` |
 | The three jobs | `python3 -m unittest test_list` |
 | New, still open, fixed | `python3 -m unittest test_weekly` |
+| The list and the plan as files | `python3 -m unittest test_report` |
 | Apply | `python3 -m unittest test_apply` |
+| The undo record | `python3 -m unittest test_undo_record` |
 | Lost answers and crashes | `python3 -m unittest test_unknown` |
 | Undo | `python3 -m unittest test_undo` |
 | Demo, answer key, README | `python3 -m unittest test_demo` |
