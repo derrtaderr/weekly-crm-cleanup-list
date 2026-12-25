@@ -2,6 +2,7 @@
 import datetime as dt
 import functools
 import re
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 
@@ -73,7 +74,8 @@ def site(url):
 @functools.lru_cache(maxsize=None)
 def name_key(name):
     """A company name without case, punctuation and legal endings. Blank if nothing is left."""
-    words = re.findall(r"[^\W_]+", re.sub("[.'\u2018\u2019`]", "", (name or "").casefold()))
+    text = re.sub("[.'\u2018\u2019`]", "", unicodedata.normalize("NFC", (name or "").casefold()))
+    words = "".join(c if c.isalnum() or unicodedata.category(c)[0] == "M" else " " for c in text).split()  # M: accents and vowel signs
     while words and words[-1] in LEGAL:
         words.pop()
     return "".join(words)

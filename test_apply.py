@@ -151,6 +151,13 @@ class NewOwnerTests(ApplyCase):
         self.assertIn("Frozen logins couldn't be checked, so a new owner may be someone who is about to leave.", self.apply())
         self.assertEqual(self.code, 0)
 
+    def test_a_name_with_two_spaces_or_accents_typed_another_way(self):
+        self.org.get("User", self.bo)["Name"] = "Bo  Di\u0301az"
+        for text in ("Bo  Di\u0301az", f"Bo D\u00edaz ({self.bo})"):
+            with self.subTest(text=text):
+                self.chosen(text)
+                self.assertIn("1 would move", self.out)
+
     def test_two_people_with_one_name_can_be_told_apart(self):
         self.gone("Bo Diaz", Email="other@demo.example")
         self.assertTrue(self.chosen("Bo Diaz").endswith("Ana Ortiz -> Bo Diaz, bo@demo.example"), self.out)
