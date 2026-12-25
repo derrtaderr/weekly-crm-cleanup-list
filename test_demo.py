@@ -194,7 +194,8 @@ class PaperTests(unittest.TestCase):
 
 class PracticeServerTests(unittest.TestCase):
     def test_it_prints_the_two_settings_and_answers(self):
-        p = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "fake_salesforce.py"), "--port", "0"], stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "fake_salesforce.py"), "--port", "0"], stdout=subprocess.PIPE, text=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))  # a shell's background job ignores Ctrl-C
         self.addCleanup(p.stdout.close)
         try:
             lines = [p.stdout.readline().strip() for _ in range(2)]
