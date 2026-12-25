@@ -1,9 +1,11 @@
 """The made-up company has a known answer, the demo tells the truth, and the README's examples come from it."""
 import datetime as dt
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -64,6 +66,53 @@ class AnswerKeyTests(unittest.TestCase):
         (left,) = self.crm.left_behind(self.crm.handovers()).values()
         self.assertEqual([(what, r["Name"]) for what, r in left],
                          [("contact", "Dee Moss"), ("contact", "Raj Bell"), ("lead", "Ira Voss"), ("task", "Send the new price")])
+
+
+class DemoTests(unittest.TestCase):
+    """Two weeks at the made-up company, with the real commands."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.dir)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SF_")}
+        # Twice, because the files of the first time are still there.
+        cls.runs = [subprocess.run([sys.executable, os.path.join(HERE, "demo.py")], cwd=cls.dir, env=env, capture_output=True, text=True) for _ in "12"]
+        cls.out = cls.runs[0].stdout
+
+    def in_order(self, *lines):
+        at = 0
+        for line in lines:
+            self.assertIn(line, self.out[at:], f"missing or in another place: {line}")
+            at = self.out.index(line, at) + len(line)
+
+    def test_it_runs_and_a_second_time_says_the_same(self):
+        for done in self.runs:
+            self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        self.assertEqual(self.runs[0].stdout, self.runs[1].stdout)
+
+    def test_the_story(self):
+        self.in_order(
+            "Week 1", "$ python3 cleanup.py list --out demo-out --today 2026-12-21", "This is the first run",
+            "type yes", "Harbor renewal", "$ python3 cleanup.py apply demo-out/owner_plan.csv\n", "SKIPPED. Since the plan was made someone else owns it now.",
+            "Normally can't be undone, 3 records: Sam Reed's login is off", "Nothing was written. 3 would move, 1 skipped.",
+            "$ python3 cleanup.py apply demo-out/owner_plan.csv --write", "3 moved, 1 skipped.",
+            "$ python3 cleanup.py apply demo-out/owner_plan.csv --write", "0 moved, 3 already done, 1 skipped.",
+            "Week 2", "$ python3 cleanup.py list --out demo-out --today 2026-12-28",
+            "Since the last run on 2026-12-21: 3 new, 3 still open, 6 fixed.",
+            "$ python3 cleanup.py undo demo-out/undo.jsonl\n", "Expect this to fail for 3 records", "$ python3 cleanup.py undo demo-out/undo.jsonl --write",
+            "NOT UNDONE. Salesforce won't give a record to someone whose login is off", "0 undone, 3 not undone.",
+            "$ python3 cleanup.py undo demo-out/undo.jsonl --write", "3 undone.")
+
+    def test_it_says_which_part_was_never_seen_on_a_real_salesforce(self):
+        self.assertIn("This last step was only tried on the stand-in, not on a real Salesforce.", self.out)
+
+    def test_the_second_list(self):
+        with open(os.path.join(self.dir, "demo-out/list.md"), encoding="utf-8") as f:
+            text = f.read()
+        for words in ("**Quarry seats** (006000001000023AAA), 59 days past its close date (2026-10-30). No activity in 30 days. Is this still alive? "
+                      "*Still open since 2026-12-21.*", "*New.*", "## Fixed since the last run"):
+            self.assertIn(words, text)
 
 
 class PracticeServerTests(unittest.TestCase):
