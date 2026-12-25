@@ -228,6 +228,51 @@ class DuplicateTests(CrmCase):
             self.add(n)
         self.assertEqual(self.pairs(), [])
 
+    def test_the_same_name_is_possible(self):
+        for a, b in (("Copper Logistics", "COPPER LOGISTICS, Inc."), ("Data-Dog", "Data Dog GmbH"), ("A.C.M.E. L.L.C.", "Acme"),
+                     ("Ember Co. Ltd", "Ember"), ("O'Neil", "ONeil")):
+            with self.subTest(a=a, b=b):
+                self.org.tables["Account"].clear()
+                self.add(a, "copper.example")
+                self.add(b)
+                self.assertEqual(self.pairs(), [("possible", b, a)])
+
+    def test_names_that_are_not_the_same(self):
+        for a, b in (("Copper Logistics", "Copper"), ("Acme North", "Acme South"), ("---", "***"), ("Inc", "LLC"), ("Co Op", "Op")):
+            with self.subTest(a=a, b=b):
+                self.org.tables["Account"].clear()
+                self.add(a)
+                self.add(b)
+                self.assertEqual(self.pairs(), [])
+
+    def test_two_companies_with_one_name_and_different_domains(self):
+        self.add("Atlas Labs", "atlaslabs.example")
+        self.add("Atlas Labs", "atlas-labs.example")
+        self.assertEqual(self.pairs(), [])
+
+    def test_one_with_no_website_is_compared_with_each(self):
+        self.add("Atlas Labs", "atlaslabs.example")
+        self.add("Atlas Labs Inc", "atlas-labs.example")
+        self.add("Atlas Labs LLC")
+        self.assertEqual(self.pairs(), [("possible", "Atlas Labs LLC", "Atlas Labs")])
+
+    def test_a_part_of_the_same_website_is_no_conflict(self):
+        self.add("Ridge", "ridge.example")
+        self.add("Ridge", "shop.ridge.example")
+        self.add("Other", "notridge.example")
+        self.assertEqual(self.pairs(), [("possible", "Ridge", "Ridge")])
+
+    def test_a_shared_site_is_no_conflict_either(self):
+        self.add("Ridge", "ridge.example")
+        self.add("Ridge", "linkedin.com/company/ridge")
+        self.assertEqual(self.pairs(), [("possible", "Ridge", "Ridge")])
+
+    def test_a_shared_domain_beats_a_shared_name(self):
+        self.add("Ridge")
+        self.add("Something else", "ridge.example")
+        self.add("Ridge", "ridge.example")
+        self.assertEqual(self.pairs(), [("likely", "Ridge", "Something else")])
+
 
 if __name__ == "__main__":
     unittest.main()
