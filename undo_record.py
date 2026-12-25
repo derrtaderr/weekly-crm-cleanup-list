@@ -118,7 +118,7 @@ class UndoLog:
                 self.write(eid, **({"state": "undone"} if undoing else {"state": "done", "found": True}))
             elif dt.datetime.now(dt.timezone.utc) < over:
                 waiting = True
-                why = (f"and the write may still finish. Wait until {over:%H:%M} and run this again. {self.keep()}")
+                why = (f"and the write may still finish. {self.wait_until(eid)} and run this again. {self.keep()}")
             elif now:
                 count["not written"] += 1
                 self.write(eid, state="kept" if undoing else "not written")
@@ -137,6 +137,10 @@ class UndoLog:
     def free_at(self, eid):
         """When a write with no clear answer can't land any more, in local time."""
         return dt.datetime.fromisoformat(self.entries[eid]["at"]).astimezone() + dt.timedelta(seconds=WAIT)
+
+    def wait_until(self, eid):
+        """That moment in words, rounded up to a full minute so that running again then really works."""
+        return f"Wait until {self.free_at(eid) + dt.timedelta(seconds=59):%H:%M}"
 
     def keep(self):
         """What to say while a write is unknown. Another undo record knows nothing of it, so it would not wait."""

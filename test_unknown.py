@@ -73,7 +73,7 @@ class NoClearAnswerTests(UnknownCase):
         self.fake.hold_next("PATCH")
         self.apply("--write")
         self.assertEqual((self.code, len(self.fake.writes), self.states()), (1, 0, ["writing"]))
-        until = (dt.datetime.fromisoformat(self.log()[-1]["at"]).astimezone() + dt.timedelta(minutes=10)).strftime("%H:%M")
+        until = (dt.datetime.fromisoformat(self.log()[-1]["at"]).astimezone() + dt.timedelta(minutes=10, seconds=59)).strftime("%H:%M")
         for words in (f"Line 2, deal {self.deal_id}: UNKNOWN. ", "The write may or may not have happened, and may still finish.",
                       f"Wait until {until} and run the same command again. It looks before it writes.", "1 row was not tried", "1 unknown"):
             self.assertIn(words, self.out)
@@ -134,6 +134,14 @@ class NoClearAnswerTests(UnknownCase):
         self.much_later()
         self.write()
         self.assertEqual((self.code, self.owner(self.acct), self.owner(self.deal_id)), (0, self.mia, self.ana), self.out)
+
+
+    def test_the_time_it_names_is_never_too_early(self):
+        log = undo_record.UndoLog(self.path("x.jsonl"), self.org.id)
+        self.addCleanup(log.close)
+        for second, minute in ((0, "10"), (1, "11"), (59, "11")):
+            log.entries["a"] = {"at": dt.datetime(2026, 12, 21, 9, 0, second).astimezone().isoformat()}
+            self.assertEqual(log.wait_until("a"), f"Wait until 09:{minute}")
 
 
 class CrashTests(UnknownCase):
