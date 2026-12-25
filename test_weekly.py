@@ -184,6 +184,20 @@ class CanNotTellTests(WeeklyCase):
         self.week(LAST_WEEK + dt.timedelta(31))
         self.assertEqual((self.change.unsure, self.fixed()), ([], {}))
 
+    def test_the_list_that_drops_it_says_so_once(self):
+        acct = self.account("Harbor", self.ana)
+        self.list(LAST_WEEK)
+        self.org.hide(acct)
+        self.list(LAST_WEEK + dt.timedelta(30))
+        self.assertIn("1 can't tell.", self.out)
+        self.assertNotIn("last time", self.text("list.md"))
+        said, md = self.list(LAST_WEEK + dt.timedelta(31)), self.text("list.md")
+        for text in (said, md):
+            self.assertIn("0 fixed, 1 dropped without an answer.", text)
+        self.assertIn("## Can't tell\n\nThis is the last time the list names these. They were last seen open more than 30 days ago, and there is still no "
+                      f"telling what became of them.\n\n- **Harbor** ({acct}): deleted for good, or you can't see it or its owner\n", md)
+        self.assertNotIn("Harbor", self.list(LAST_WEEK + dt.timedelta(32)) + self.text("list.md"))
+
     def test_a_failed_read_leaves_the_last_run_as_it_was(self):
         self.account("Harbor", self.ana)
         self.week(LAST_WEEK)

@@ -38,6 +38,7 @@ class Change:
     since: dict = field(default_factory=dict)  # key to the date it was first seen, for what was open last time too
     fixed: list = field(default_factory=list)
     unsure: list = field(default_factory=list)
+    dropped: list = field(default_factory=list)  # unsure for too long, so this run is the last to name them
     owners: list = field(default_factory=list)  # the people who own a record now that counts as fixed because of them
 
     @property
@@ -102,8 +103,9 @@ def compare(crm, last):
         fixed, why = look.at(key, item)
         if fixed:
             change.fixed.append(Fixed(key, item["name"], why))
-        elif (crm.today - day(item["seen"])).days <= KEEP:
-            change.unsure.append(Unsure(key, item["name"], why, item))
+        else:
+            late = (crm.today - day(item["seen"])).days > KEEP
+            (change.dropped if late else change.unsure).append(Unsure(key, item["name"], why, item))
     change.owners = look.owners
     return change
 

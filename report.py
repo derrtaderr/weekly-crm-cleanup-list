@@ -5,6 +5,7 @@ from itertools import groupby
 
 from jobs import KIND, by_id, day
 from salesforce import clean
+from weekly import KEEP
 
 PLAN = ["approve", "status", "type", "name", "account", "close_date", "current_owner", "new_owner", "why", "note", "undo", "record_id", "owner_id",
         "org_id", "plan_id"]
@@ -73,21 +74,22 @@ def shown(crm, change):
     return len(keys) - old, old
 
 
-def fixed(change):
-    """One line for each fixed record. A closed deal may have been on the list for two reasons."""
-    return list(dict.fromkeys((f.key.split(":")[1], f.name, f.why) for f in change.fixed))
+def each(items):
+    """Each record once, as id, name and reason. A deal may have been on the list for two reasons."""
+    return list(dict.fromkeys((i.key.split(":")[1], i.name, i.why) for i in items))
+
+
+def bullets(items):
+    return "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in each(items))
 
 
 def since(crm, change):
     if not change.last:
         return "This is the first run, so there is nothing to compare with."
     new, old = shown(crm, change)
-    unsure = f", {len(unseen(change))} can't tell" if change.unsure else ""
-    return f"Since the last run on {change.last}: {new} new, {old} still open, {len(fixed(change))} fixed{unsure}."
-
-
-def unseen(change):
-    return list(dict.fromkeys((u.key.split(":")[1], u.name, u.why) for u in change.unsure))
+    unsure = f", {len(each(change.unsure))} can't tell" if change.unsure else ""
+    dropped = f", {len(each(change.dropped))} dropped without an answer" if change.dropped else ""
+    return f"Since the last run on {change.last}: {new} new, {old} still open, {len(each(change.fixed))} fixed{unsure}{dropped}."
 
 
 def summary(crm, change):
@@ -113,10 +115,14 @@ def markdown(crm, change, stays, org_name):
     out = [f"{TITLE}, {crm.today}", f"For {md(org_name)}. {since(crm, change)}"]
     out += ["## 1. People who left", *people(crm, stays, tag), "## 2. Stale deals", *stale_deals(crm, tag), "## 3. Duplicate accounts", *duplicates(crm, tag)]
     if change.fixed:
-        out += ["## Fixed since the last run", "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in fixed(change))]
+        out += ["## Fixed since the last run", bullets(change.fixed)]
+    if change.unsure or change.dropped:
+        out += ["## Can't tell"]
     if change.unsure:
-        out += ["## Can't tell", "These were on the last list. They aren't on this one, and they aren't called fixed.",
-                "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in unseen(change))]
+        out += ["These were on the last list. They aren't on this one, and they aren't called fixed.", bullets(change.unsure)]
+    if change.dropped:
+        out += [f"This is the last time the list names these. They were last seen open more than {KEEP} days ago, and there is still no telling what became "
+                "of them.", bullets(change.dropped)]
     return "\n\n".join(out) + "\n"
 
 
