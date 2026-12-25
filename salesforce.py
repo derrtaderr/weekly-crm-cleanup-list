@@ -3,9 +3,11 @@
 Started as a copy of the client in fix_deals.py, github.com/derrtaderr/funnel-leak-report.
 Errors never hold a person's name or id, the token or the address of an org, because people paste errors into tickets.
 """
+import http.client
 import json
 import os
 import re
+import socket
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -61,19 +63,39 @@ def quote(text):
     return f"'{text}'"
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Following a redirect would send the token to another address."""
+
+    def redirect_request(self, *args):
+        return None
+
+
 class Salesforce:
     def __init__(self, url, token):
         self.url, self._token = url, token
+        self._host = urllib.parse.urlsplit(url).hostname
+        self._open = urllib.request.build_opener(NoRedirect, *[urllib.request.ProxyHandler({})] * (self._host in LOCAL)).open
 
     def _send(self, method, path, body=None, headers=None):
         req = urllib.request.Request(self.url + path, data=body, method=method, headers=headers or {})
         req.add_header("Authorization", f"Bearer {self._token}")
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with self._open(req, timeout=TIMEOUT) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            with e:
-                raise refusal(e.code, e.read()) from None
+            try:
+                with e:
+                    body = e.read()
+            except (OSError, http.client.HTTPException):
+                raise Problem(f"Salesforce's answer was cut off (HTTP {e.code}).", unsure=True) from None
+            raise refusal(e.code, body) from None
+        except socket.timeout:  # its own class before Python 3.10
+            raise Problem("Salesforce didn't answer in time.", unsure=True) from None
+        except (OSError, http.client.HTTPException) as e:
+            if isinstance(getattr(e, "reason", None), socket.timeout):
+                raise Problem("Salesforce didn't answer in time.", unsure=True) from None
+            why = re.sub(re.escape(self._host), "that address", str(getattr(e, "reason", None) or e), flags=re.I)
+            raise Problem(f"Couldn't reach Salesforce: {why.rstrip('.')}. Check your connection and SF_INSTANCE_URL.", unsure=True) from None
 
     def query(self, soql, deleted=False):
         """Every row of a query, across all its pages. With `deleted`, also records in the recycle bin."""
@@ -104,6 +126,8 @@ class Salesforce:
 
 def refusal(status, body):
     """The plain line for an error answer, marked unsure unless it proves nothing was written."""
+    if 300 <= status < 400:
+        return Problem("Salesforce sent this request to another address. Check SF_INSTANCE_URL.", stop=True)
     try:
         first = json.loads(body)[0]
         problem = explain(first["errorCode"], first.get("message") or "")
