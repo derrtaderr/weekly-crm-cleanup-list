@@ -253,6 +253,32 @@ class Before:
         return out + ([f"{moved} of its open deals changed owner too"] if moved else [])
 
 
+def send(sf, log, entry, record, owner, refused):
+    """Change one owner. Returns whether that was only found by looking. `refused` is the state to record after a clear no."""
+    try:
+        sf.set_owner(salesforce.kind_of(record), record, owner)
+        return False
+    except Problem as e:
+        if not e.unsure:
+            log.write(entry, state=refused)
+            raise
+        try:
+            if undo_record.owner_of(sf, record) == owner:
+                return True
+        except Problem:
+            pass
+        raise Unknown(f"{str(e).rstrip('.')}. The write may or may not have happened, and may still finish. Wait a few minutes and run the same "
+                      f"command again. It looks before it writes. {log.keep()}") from None
+
+
+def save_done(log, entry, **fields):
+    try:
+        log.write(entry, **fields)
+    except Problem as e:
+        raise Unknown(f"Salesforce made the change, but it isn't in the undo record. {e} Run the same command again once that is fixed. "
+                      "It looks before it writes.") from None
+
+
 def move_row(sf, log, move, **who):
     """Write one checked row and read it back. Returns what happened, as a kind to count and words to print."""
     before = Before(sf, move.kind, move.id)
@@ -260,35 +286,19 @@ def move_row(sf, log, move, **who):
         raise Skip("It changed while it was being checked. Run list again.")
     entry = log.start(record=move.id, old=move.old["Id"], new=move.new["Id"], **who)
     try:
-        sf.set_owner(move.kind, move.id, move.new["Id"])
-        done = {"state": "done"}
-    except Problem as e:
-        if not e.unsure:
-            log.write(entry, state="not written")
-            raise
-        done = {"state": "done", "found": True}
-        try:
-            found = undo_record.owner_of(sf, move.id) == move.new["Id"]
-        except Problem:
-            found = False
-        if not found:
-            raise Unknown(f"{str(e).rstrip('.')}. The write may or may not have happened, and may still finish. Wait a few minutes and run the same "
-                          "command again. It looks before it writes. If the same row fails again, clear its yes, look at a new dry run and "
-                          f"carry on with the others. {log.keep()}") from None
-    try:
-        log.write(entry, **done)
-    except Problem as e:
-        raise Unknown(f"Salesforce made the change, but it isn't in the undo record. {e} Run the same command again once that is fixed. "
-                      "It looks before it writes.") from None
+        found = send(sf, log, entry, move.id, move.new["Id"], refused="not written")
+    except Unknown as e:
+        raise Unknown(f"{e} If the same row fails again, clear its yes, look at a new dry run and carry on with the others.") from None
+    save_done(log, entry, state="done", **({"found": True} if found else {}))
     try:
         wrong = before.wrong(move.new["Id"])
-        if not wrong and "found" not in done:
+        if not wrong and not found:
             log.write(entry, verified=True)
     except Problem as e:
         wrong = [str(e).rstrip(".")]
     if wrong:
         return "not checked", f"MOVED BUT NOT CHECKED: {'; '.join(wrong)}. Automation in your org may have done this. Look at the record."
-    if "found" in done:
+    if found:
         return "found", ("Found with the new owner after Salesforce gave no clear answer. Someone may have done it by hand, so undo will leave "
                          "it to you.")
     return "moved", "Moved and checked."
@@ -358,6 +368,9 @@ def cmd_undo(args):
     log = undo_record.UndoLog(args.file, me["org"])
     try:
         unknown = log.settle(sf, me["user"])
+        if unknown and args.write:
+            print("Nothing was written.")
+            return 1
         return undo_rows(sf, log, chosen(log, args), args) or int(unknown or log.damaged > 0)
     finally:
         log.close()
@@ -373,6 +386,8 @@ def undo_rows(sf, log, moves, args):
     for eid, e in moves:
         try:
             kind, words = undo_one(sf, log, eid, e, args.write, off)
+        except Unknown as p:
+            kind, words, stop = "unknown", f"{undo_record.named(e['record'])}: UNKNOWN. {p}", True
         except Problem as p:
             kind, words, stop = "not undone", f"{undo_record.named(e['record'])}: NOT UNDONE. {p}", p.stop
         count[kind] += 1
@@ -382,11 +397,11 @@ def undo_rows(sf, log, moves, args):
     print()
     for name, n in off.items():
         print(clean(f"Expect this to fail for {report.count(n, 'record')}: {name}{report.OFF}"))
-    kinds = (first, "already back", "left for you", "not undone")
+    kinds = (first, "already back", "left for you", "not undone", "unknown")
     print(tally(count, kinds) if args.write else f"\nDry run. Nothing was written. {tally(count, kinds)}")
     if count["would go back"]:
         print("If that is right, run the same command again with --write.")
-    return 1 if count["left for you"] or count["not undone"] else 0
+    return 1 if count["left for you"] or count["not undone"] or count["unknown"] else 0
 
 
 def undo_one(sf, log, eid, e, write, off):
@@ -416,11 +431,15 @@ def undo_one(sf, log, eid, e, write, off):
         return "would go back", words
     log.write(eid, state="undoing")
     try:
-        sf.set_owner(kind, e["record"], e["old"])
+        send(sf, log, eid, e["record"], e["old"], refused="kept")
+    except Unknown:
+        raise
     except Problem as p:
-        log.write(eid, state="kept")
         raise Problem(f"{p} {STAYS}", stop=p.stop) from None
-    log.write(eid, state="undone")
+    if undo_record.owner_of(sf, e["record"]) not in (e["old"], None):
+        log.write(eid, state="kept")
+        raise Problem("Salesforce took the change, but the record doesn't show the old owner. Look at the record.")
+    save_done(log, eid, state="undone")
     return "undone", f"{words}. Undone and checked."
 
 

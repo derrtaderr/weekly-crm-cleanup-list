@@ -104,16 +104,18 @@ class UndoLog:
 
         Returns how many are still unknown. Each of those is printed with what to do about it.
         """
-        open_ones = [i for i, e in self.entries.items() if e["state"] == "writing"]
+        open_ones = [i for i, e in self.entries.items() if e["state"] in ("writing", "undoing")]
         count = Counter()
         for eid in open_ones:
             e, now, why = self.entries[eid], None, None
+            undoing = e["state"] == "undoing"
+            wanted = e["old"] if undoing else e["new"]
             over = dt.datetime.fromisoformat(e["at"]) + dt.timedelta(seconds=WAIT)
             if e["user"] != user:
                 why = "An unfinished run by another Salesforce user left this. Run it again as that user."
             else:
                 now = owner_of(sf, e["record"])
-                if now != e["new"] and dt.datetime.now(dt.timezone.utc) < over:
+                if now != wanted and dt.datetime.now(dt.timezone.utc) < over:
                     why = ("An earlier run got no clear answer, and the write may still finish. "
                            f"Wait until {over.astimezone():%H:%M} and run this again. {self.keep()}")
                 elif not now:
@@ -121,12 +123,12 @@ class UndoLog:
             if why:
                 count["unknown"] += 1
                 print(f"UNKNOWN: {named(e['record'])}. {why}")
-            elif now == e["new"]:
+            elif now == wanted:
                 count["found"] += 1
-                self.write(eid, state="done", found=True)
+                self.write(eid, **({"state": "undone"} if undoing else {"state": "done", "found": True}))
             else:
                 count["not written"] += 1
-                self.write(eid, state="not written")
+                self.write(eid, state="kept" if undoing else "not written")
         if open_ones:
             print(f"An earlier run left {len(open_ones)} unfinished: {count['found']} found in Salesforce, "
                   f"{count['not written']} not written, {count['unknown']} unknown.")
