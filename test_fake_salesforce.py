@@ -112,5 +112,55 @@ class OutOfSightTests(FakeCase):
         self.assertEqual(self.names("SELECT Name FROM Account"), ["A", "B"])
 
 
+class OwnerChangeTests(FakeCase):
+    """What a developer org did on API 68.0 on 2026-12-24."""
+
+    def setUp(self):
+        super().setUp()
+        self.old, self.new = (self.org.add("User", Name=n) for n in ("Old", "New"))
+        own = {"OwnerId": self.old}
+        self.acct = self.org.add("Account", Name="Acme", **own)
+        self.open = self.org.add("Opportunity", Name="Open", AccountId=self.acct, **own)
+        self.won = self.org.add("Opportunity", Name="Won", AccountId=self.acct, IsClosed=True, IsWon=True, **own)
+        self.person = self.org.add("Contact", Name="Ann", AccountId=self.acct, **own)
+        self.tasks = [self.org.add("Task", Subject="Call", WhatId=w, **own) for w in (self.acct, self.open)]
+
+    def patch(self, kind, rid, body):
+        status, text = self.call("PATCH", f"/services/data/v68.0/sobjects/{kind}/{rid}", body)
+        return status, json.loads(text)[0]["errorCode"] if text else ""
+
+    def moved(self):
+        return {r["Id"] for kind in ("Account", "Opportunity", "Contact", "Task") for r in self.org.all(kind) if r["OwnerId"] == self.new}
+
+    def test_an_accounts_owner_moves_only_the_account(self):
+        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (204, ""))
+        self.assertEqual(self.moved(), {self.acct})
+
+    def test_a_deals_owner_moves_only_the_deal(self):
+        self.assertEqual(self.patch("Opportunity", self.open, {"OwnerId": self.new}), (204, ""))
+        self.assertEqual(self.moved(), {self.open})
+
+    def test_a_system_user_is_accepted_as_an_owner(self):
+        robot = self.org.add("User", Name="Automated Process", UserType="AutomatedProcess")
+        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": robot}), (204, ""))
+        self.assertEqual(self.org.get("Account", self.acct)["OwnerId"], robot)
+
+    def test_what_is_refused(self):
+        for kind, rid, body, want in (("Account", self.acct, {"OwnerId": self.org.new_id("User")}, (400, "INVALID_CROSS_REFERENCE_KEY")),
+                                      ("Account", self.acct, {"Nope": 1}, (400, "INVALID_FIELD")),
+                                      ("Account", self.org.new_id("Account"), {"OwnerId": self.new}, (404, "NOT_FOUND")),
+                                      ("Contact", self.person, {"OwnerId": self.new}, (404, "NOT_FOUND"))):
+            with self.subTest(kind=kind, body=body):
+                self.assertEqual(self.patch(kind, rid, body), want)
+        self.org.delete("Account", self.acct)
+        self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (404, "ENTITY_IS_DELETED"))
+        self.assertEqual(self.moved(), set())
+
+    def test_every_write_is_counted(self):
+        self.patch("Account", self.acct, {"OwnerId": self.new})
+        self.soql("SELECT Id FROM Contact")
+        self.assertEqual(self.sf.writes, [("Account", self.acct, {"OwnerId": self.new})])
+
+
 if __name__ == "__main__":
     unittest.main()

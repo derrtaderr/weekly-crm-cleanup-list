@@ -250,6 +250,7 @@ class FakeSalesforce:
 
     def __init__(self, org, port=0):
         self.org, self.lock, self.page_size, self.cursors = org, threading.Lock(), 2000, {}
+        self.writes = []
         self.server = Server(("127.0.0.1", port), Handler)
         self.server.fake = self
         self.url = f"http://127.0.0.1:{self.server.server_port}"
@@ -271,7 +272,26 @@ class FakeSalesforce:
         m = re.fullmatch(f"{API}/query/(01g\\d+)-(\\d+)", url.path)
         if method == "GET" and m and m.group(1) in self.cursors:
             return 200, self.page(m.group(1), int(m.group(2)))
+        m = re.fullmatch(f"{API}/sobjects/(Account|Opportunity)/(\\w+)", url.path)
+        if method == "PATCH" and m:
+            self.change(*m.groups(), json.loads(body))
+            return 204, ""
         raise ApiError(404, "NOT_FOUND", "The requested resource does not exist")
+
+    def change(self, kind, rid, values):
+        """Change fields on one record. A new owner moves that record and nothing that hangs off it."""
+        self.writes.append((kind, rid, values))
+        row = self.org.get(kind, rid)
+        if not row:
+            raise ApiError(404, "NOT_FOUND", "Provided external ID field does not exist or is not accessible")
+        if row["IsDeleted"]:
+            raise ApiError(404, "ENTITY_IS_DELETED", "entity is deleted")
+        for field in values:
+            if field not in FIELDS[kind]:
+                raise ApiError(400, "INVALID_FIELD", f"No such column '{field}' on sobject of type {kind}")
+        if "OwnerId" in values and not self.org.get("User", values["OwnerId"]):
+            raise ApiError(400, "INVALID_CROSS_REFERENCE_KEY", "invalid cross reference id", ["OwnerId"])
+        row.update(values)
 
     def page(self, key, start):
         rows, end = self.cursors[key], start + self.page_size
