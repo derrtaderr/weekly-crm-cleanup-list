@@ -3,10 +3,12 @@
 Partly from test_fix_apply.py and test_fix_undo.py in github.com/derrtaderr/funnel-leak-report.
 """
 import errno
+import json
 import os
 import unittest
 from unittest import mock
 
+import undo_record
 from test_apply import ApplyCase
 
 
@@ -94,6 +96,75 @@ class DiskTests(ApplyCase):
     def test_after_the_check(self):
         self.full_disk_on_save(4)
         self.assertIn("MOVED BUT NOT CHECKED", self.out)
+
+
+class OwnFileTests(ApplyCase):
+    def setUp(self):
+        super().setUp()
+        self.approve()
+        self.apply()
+
+    def put(self, text):
+        with open(self.path("c/undo.jsonl"), "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+
+    def lines(self):
+        with open(self.path("c/undo.jsonl"), encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    def refused(self, *words):
+        self.apply("--write")
+        self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
+        for w in words:
+            self.assertIn(w, self.out)
+
+    def test_two_runs_at_once_are_refused(self):
+        held = undo_record.UndoLog(self.path("c/undo.jsonl"), self.org.id)
+        self.refused("Another run is already using")
+        held.close()
+        self.apply("--write")
+        self.assertEqual(self.code, 0, self.out)
+
+    def test_a_record_from_another_org(self):
+        self.apply("--write")
+        self.put("\n".join(self.lines()).replace(self.org.id, "00D000000000001EAA"))
+        self.refused("belongs to another Salesforce org")
+
+    def test_a_file_that_is_something_else(self):
+        for text in ("name,phone\nx,1\n", "[1]\n", '{"a": 1}\n', "null\n", b"\xff\xfe"):
+            with self.subTest(text=text):
+                self.put(text)
+                self.refused("isn't an undo record made by this tool")
+
+    def test_a_line_cut_short_by_a_crash_loses_nothing_while_its_write_is_known(self):
+        self.apply("--write")
+        first = self.log()[0]["id"]
+        with open(self.path("c/undo.jsonl"), "a") as f:
+            f.write('{"id": "' + first + '", "sta')
+        self.apply("--write")
+        self.assertEqual((self.code, len(self.lines())), (0, 7), self.out)
+        self.apply("--write")
+        self.assertEqual(self.code, 0, self.out)
+
+    def test_a_write_nobody_can_read_back_is_said_and_never_exit_0(self):
+        self.apply("--write")
+        good = self.lines()
+        first = [x for x in good if json.loads(x)["id"] == json.loads(good[0])["id"]]
+        for damaged in ([x[:20] for x in first], first[1:], [first[0], "\0" * 40, *first[1:]], [first[0].replace(self.deal_id, "006x"), *first[1:]],
+                        [first[0].replace('"writing"', '"odd"')], [first[0].replace('"plan": "', '"plna": "'), *first[1:]]):
+            with self.subTest(damaged=damaged[0][:40]):
+                self.put("\n".join(damaged + good[3:]) + "\n")
+                self.apply("--write")
+                self.assertEqual((self.code, self.fake.writes), (1, []), self.out)
+                self.assertIn("1 record in", self.out)
+                self.assertIn("can't be read, so a write may be missing from it. Check the records you approved by hand.", self.out)
+
+    def test_a_file_saved_by_a_text_editor_still_works(self):
+        self.apply("--write")
+        self.put("\ufeff" + "\r\n".join(self.lines()) + "\r\n")
+        self.apply("--write")
+        self.assertEqual(self.code, 0, self.out)
+        self.assertNotIn("can't be read", self.out)
 
 
 if __name__ == "__main__":
