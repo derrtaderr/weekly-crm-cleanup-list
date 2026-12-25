@@ -53,9 +53,10 @@ def not_saved(path, e):
 
 
 def save_csv(path, header, rows):
-    """The mark utf-8-sig adds at the start is what makes Excel read accented names correctly."""
-    lines = [",".join(quoted(safe_cell(v)) for v in row) + "\r\n" for row in (header, *rows)]
-    save(path, "".join(lines), "utf-8-sig")
+    """Returns a digest of what was written. The mark utf-8-sig adds at the start is what makes Excel read accented names correctly."""
+    rows = [[safe_cell(v) for v in row] for row in rows]
+    save(path, "".join(",".join(map(quoted, row)) + "\r\n" for row in (header, *rows)), "utf-8-sig")
+    return digest((None, dict(zip(header, row))) for row in rows)
 
 
 def quoted(cell):
