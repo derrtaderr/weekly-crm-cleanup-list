@@ -8,6 +8,8 @@ from salesforce import clean
 
 PLAN = ["approve", "status", "type", "name", "account", "close_date", "current_owner", "new_owner", "why", "note", "undo", "record_id", "owner_id",
         "org_id", "plan_id"]
+LEFT = ["still_with", "type", "name", "record_id"]
+TITLE = "# CRM cleanup list"
 KIND = {"Opportunity": "deal", "Account": "account"}
 OFF = "'s login is off, and Salesforce refuses to give a record back to a login that is off."
 
@@ -28,6 +30,13 @@ def plan_rows(crm, change, org, plan_id):
                  "note": f"Also {count(days, 'day')} past its close date." if days else "", "record_id": r["Id"], "owner_id": h.person["Id"],
                  "org_id": org, "plan_id": plan_id}
         yield [cells.get(c) for c in PLAN]
+
+
+def left_rows(crm, stays):
+    """One row for each contact, lead and task that stays with someone who left."""
+    for who, rows in stays.items():
+        for what, r in rows:
+            yield [crm.users[who]["Name"], what, r["Name"], r["Id"]]
 
 
 def count(n, thing):
@@ -77,13 +86,13 @@ def summary(crm, change):
             f"Duplicate accounts: {twins['likely']} likely, {twins['possible']} possible", since(crm, change)]
 
 
-def markdown(crm, change, org_name):
+def markdown(crm, change, stays, org_name):
     """The list itself."""
     def tag(key):
         said = change.status(key)
         return f" *{said[0].upper()}{said[1:]}.*" if said else ""
-    out = [f"# CRM cleanup list, {crm.today}", f"For {md(org_name)}. {since(crm, change)}"]
-    out += ["## 1. People who left", *people(crm, tag), "## 2. Stale deals", *stale_deals(crm, tag), "## 3. Duplicate accounts", *duplicates(crm, tag)]
+    out = [f"{TITLE}, {crm.today}", f"For {md(org_name)}. {since(crm, change)}"]
+    out += ["## 1. People who left", *people(crm, stays, tag), "## 2. Stale deals", *stale_deals(crm, tag), "## 3. Duplicate accounts", *duplicates(crm, tag)]
     if change.fixed:
         out += ["## Fixed since the last run", "\n".join(f"- **{md(name)}** ({rid}): {md(why)}" for rid, name, why in fixed(change))]
     if change.unsure:
@@ -96,9 +105,8 @@ def markdown(crm, change, org_name):
     return "\n\n".join(out) + "\n"
 
 
-def people(crm, tag):
-    handovers = crm.handovers()
-    stays, late = crm.left_behind(handovers), {s.row["Id"]: s.days for s in crm.stale()}
+def people(crm, stays, tag):
+    handovers, late = crm.handovers(), {s.row["Id"]: s.days for s in crm.stale()}
     for _, records in groupby(handovers, key=lambda h: h.person["Id"]):
         records = list(records)
         who = records[0].person
@@ -127,7 +135,7 @@ def behind(who, rows):
             parts.append(f"{count(len(names), thing)} ({', '.join(names[:5] + more)})")
     if not parts:
         return f"Nothing else is still with {md(who['Name'])}."
-    return f"Stays with {md(who['Name'])}, because this tool doesn't move it: {', '.join(parts)}."
+    return f"Stays with {md(who['Name'])}, because this tool doesn't move it: {', '.join(parts)}. All of them are in left_behind.csv."
 
 
 def stale_deals(crm, tag):

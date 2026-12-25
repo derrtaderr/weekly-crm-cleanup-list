@@ -20,19 +20,36 @@ from salesforce import Problem, clean
 
 
 def cmd_list(args):
+    out = {name: os.path.join(args.out, name) for name in ("list.md", "owner_plan.csv", "left_behind.csv", "last_run.json")}
+    for name, start in (("list.md", report.TITLE), ("owner_plan.csv", report.PLAN), ("left_behind.csv", report.LEFT)):
+        if not files.ours(out[name], start):
+            raise Problem(f"{out[name]} is there already and wasn't made by this tool. Use another folder.")
+    approved = os.path.exists(out["owner_plan.csv"]) and any((r["approve"] or "").strip() for _, r in files.read_csv(out["owner_plan.csv"], report.PLAN, ""))
     sf = salesforce.connect()
     me = sf.whoami()
-    out = {name: os.path.join(args.out, name) for name in ("list.md", "owner_plan.csv", "last_run.json")}
     last = weekly.load(out["last_run.json"], me["org"], args.today)
     crm = jobs.Crm(sf, args.today)
-    change = weekly.compare(crm, last)
-    text = report.markdown(crm, change, me["org_name"])  # reads what stays behind, so do it before any file changes
+    change, stays = weekly.compare(crm, last), crm.left_behind(crm.handovers())
+    # Everything has been read. Files change only from here on.
     os.makedirs(args.out, exist_ok=True)
-    files.save(out["list.md"], text)
+    print("\n".join([f"Cleanup list for {clean(me['org_name'])}, {args.today}", *report.summary(crm, change), ""]))
+    if approved:
+        print(f"Your last plan has a yes in it, so it's kept as {keep_aside(out['owner_plan.csv'])}. The new one starts empty.")
+    files.save(out["list.md"], report.markdown(crm, change, stays, me["org_name"]))
+    files.save_csv(out["left_behind.csv"], report.LEFT, report.left_rows(crm, stays))
     files.save_csv(out["owner_plan.csv"], report.PLAN, report.plan_rows(crm, change, me["org"], uuid.uuid4().hex[:12]))
     weekly.save(out["last_run.json"], me["org"], args.today, change)
-    print("\n".join([f"Cleanup list for {clean(me['org_name'])}, {args.today}", *report.summary(crm, change), "", f"Read {out['list.md']}"]))
+    print(f"Read {out['list.md']}")
     return 0
+
+
+def keep_aside(path):
+    """Give a plan someone worked on another name. Returns that name."""
+    base, n = path.removesuffix(".csv"), 1
+    while os.path.exists(f"{base}_old_{n}.csv"):
+        n += 1
+    os.rename(path, f"{base}_old_{n}.csv")
+    return f"{base}_old_{n}.csv"
 
 
 def parser():

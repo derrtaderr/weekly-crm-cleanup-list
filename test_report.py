@@ -1,4 +1,5 @@
 """What the list command writes: the owner plan, the readable list and what stays behind."""
+import os
 import unittest
 
 from crm_case import CrmCase
@@ -73,7 +74,7 @@ class ListFileTests(ReportCase):
         self.assertIn(f"- Deal **Renewal** ({deal}), closes 2026-12-01. New owner: **Bo Diaz**. Owns the account. Also 20 days past its close date.", said)
         self.assertIn("Moving these normally can't be undone. Ana Ortiz's login is off, and Salesforce refuses to give a record back to a "
                       "login that is off.", said)
-        self.assertIn("Stays with Ana Ortiz, because this tool doesn't move it: 2 contacts (Dee, Zoe), 1 open task (Call back).", said)
+        self.assertIn("Stays with Ana Ortiz, because this tool doesn't move it: 2 contacts (Dee, Zoe), 1 open task (Call back). All of them are in left_behind.csv.", said)
         self.assertIn("New owner: **you choose**. No active account owner and no active manager.", said)
         self.assertIn("Nothing else is still with Cy.", said)
 
@@ -169,6 +170,72 @@ class StatusTests(ReportCase):
         for line in ("Cleanup list for Demo Org, 2026-12-21", "People who left: 1 person with 1 open deal and 1 account", "Stale deals: 1",
                      "Duplicate accounts: 1 likely, 0 possible", f"Read {self.path('c/list.md')}"):
             self.assertIn(line + "\n", said)
+
+
+class LeftBehindFileTests(ReportCase):
+    def test_everything_that_stays_is_named(self):
+        self.account("Harbor", self.ana)
+        ids = [self.org.add("Contact", Name=f"C{i}", OwnerId=self.ana) for i in range(7)]
+        self.org.add("Lead", Name="Eli", OwnerId=self.ana)
+        self.list()
+        rows = self.rows("left_behind.csv")
+        self.assertEqual(rows[0], {"still_with": "Ana Ortiz", "type": "contact", "name": "C0", "record_id": ids[0]})
+        self.assertEqual([r["name"] for r in rows], [f"C{i}" for i in range(7)] + ["Eli"])
+        self.assertIn("7 contacts (C0, C1, C2, C3, C4, and 2 more), 1 lead (Eli). All of them are in left_behind.csv.", self.text("list.md"))
+
+
+class EarlierFilesTests(ReportCase):
+    def put(self, name, text):
+        os.makedirs(self.path("c"), exist_ok=True)
+        with open(self.path(f"c/{name}"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_a_file_this_tool_did_not_make_is_never_replaced(self):
+        self.account("Harbor", self.ana)
+        for name, text in (("list.md", "# My notes\n"), ("owner_plan.csv", "name,phone\nx,1\n"), ("left_behind.csv", "still_with,notes\n"),
+                           ("owner_plan.csv", "")):
+            with self.subTest(name=name):
+                self.put(name, text)
+                hits = self.fake.hits
+                self.assertIn(f"{name} is there already and wasn't made by this tool. Use another folder.", self.list())
+                self.assertEqual((self.code, self.fake.hits, os.listdir(self.path("c")), self.text(name)), (1, hits, [name], text))
+                os.unlink(self.path(f"c/{name}"))
+
+    def test_a_plan_with_approvals_is_kept_under_another_name(self):
+        self.account("Harbor", self.ana)
+        self.list("2026-12-07")
+        self.assertNotIn("kept", self.out)
+        for n, date in ((1, "2026-12-14"), (2, "2026-12-21")):
+            text = self.text("owner_plan.csv").replace("\n,", "\nyes,", 1)
+            self.put("owner_plan.csv", text)
+            self.assertIn(f"Your last plan has a yes in it, so it's kept as {self.path(f'c/owner_plan_old_{n}.csv')}. The new one starts empty.",
+                          self.list(date))
+            self.assertEqual(self.text(f"owner_plan_old_{n}.csv"), text)
+            self.assertEqual(self.rows()[0]["approve"], "")
+
+    def test_a_failed_run_changes_no_file(self):
+        self.account("Harbor", self.ana)
+        self.list("2026-12-14")
+        before = {n: self.text(n) for n in os.listdir(self.path("c"))}
+        self.account("Copper", self.ana)
+        calls = self.fake.hits
+        self.list()
+        for n in range(1, self.fake.hits - calls + 1):  # every read of the run fails once
+            for name, text in before.items():
+                self.put(name, text)
+            real, self.left = self.fake.rest, n - 2  # the first call is the SOAP one
+
+            def rest(*args):
+                self.left -= 1
+                return (503, "busy") if self.left < 0 else real(*args)
+            if n == 1:
+                self.fake.answer_next("SOAP", 503, "busy")
+            else:
+                self.fake.rest = rest
+            with self.subTest(call=n):
+                self.list()
+                self.assertEqual((self.code, {f: self.text(f) for f in os.listdir(self.path("c"))}), (1, before), self.out)
+            self.fake.rest = real
 
 
 if __name__ == "__main__":
