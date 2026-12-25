@@ -7,6 +7,9 @@ Lines with the same id describe the same write, and later ones add to earlier on
     writing      the write was about to be sent
     not written  Salesforce refused it, or it was looked for later and wasn't there
     done         the record has the new owner. `found` means that was only seen by looking
+    undoing      giving it back was about to be sent
+    kept         giving it back didn't work, so the record still has the new owner
+    undone       the record has its old owner again
 """
 import contextlib
 import datetime as dt
@@ -25,6 +28,8 @@ except ImportError:  # Windows
     fcntl = None
 
 WAIT = 600  # seconds a write with no clear answer may still take. Salesforce ends any transaction by 10 minutes.
+STATES = ("writing", "not written", "done", "undoing", "kept", "undone")
+MOVED = ("done", "kept")  # the record has the owner this tool gave it
 HIDDEN = "It was deleted, or you can't see it, so there is no telling."
 
 
@@ -139,7 +144,7 @@ class UndoLog:
 def sound(e):
     """Whether everything the tool needs from an undo record is there and makes sense."""
     try:
-        return (e["state"] in ("writing", "done", "not written") and kind_of(e["record"]) in jobs.KIND and bool(e["plan"])
+        return (e["state"] in STATES and kind_of(e["record"]) in jobs.KIND and bool(e["plan"])
                 and all(full_id(e[k], kind) for k, kind in (("org", "Organization"), ("user", "User"), ("old", "User"), ("new", "User")))
                 and dt.datetime.fromisoformat(e["at"]).tzinfo is not None)
     except (KeyError, TypeError, ValueError):

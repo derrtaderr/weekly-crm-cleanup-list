@@ -5,6 +5,7 @@ Standard library only. It reads the address from SF_INSTANCE_URL and an access t
 
     python3 cleanup.py list
     python3 cleanup.py apply cleanup/owner_plan.csv
+    python3 cleanup.py undo cleanup/undo.jsonl
 """
 import argparse
 import contextlib
@@ -325,6 +326,104 @@ def write_rows(sf, log, user, approved):
     return 1 if set(count) - {"moved", "found", "already done"} else 0
 
 
+# --- undo ----------------------------------------------------------------------------------------------------
+
+STAYS = "It stays with its new owner. The old owner is still in the undo record, so you can try again."
+
+
+def chosen(log, args):
+    """The moves to undo, newest first: those of the last plan, or as asked."""
+    moved = [(i, e) for i, e in reversed(log.entries.items()) if e["state"] in undo_record.MOVED]
+    if args.only:
+        ids = {rid: salesforce.full_id(rid, kind) if (kind := salesforce.kind_of(rid)) else None for rid in args.only}
+        for rid, full in ids.items():
+            if not any(e["record"] == full for e in log.entries.values()):
+                raise Problem(f"{args.file} has no move of {rid}.")
+        return [(i, e) for i, e in moved if e["record"] in ids.values()]
+    if args.all or not log.entries:
+        return moved
+    plan = list(log.entries.values())[-1]["plan"]
+    mine = [(i, e) for i, e in moved if e["plan"] == plan]
+    if len(mine) < len(moved):
+        print(f"{report.count(len(moved) - len(mine), 'move')} from earlier plans {'was' if len(moved) - len(mine) == 1 else 'were'} left out. "
+              "Add --all for those too, or --only with record ids.\n")
+    return mine
+
+
+def cmd_undo(args):
+    if not os.path.exists(args.file):
+        raise Problem(f"There is no file {args.file}")
+    sf = salesforce.connect()
+    me = sf.whoami()
+    log = undo_record.UndoLog(args.file, me["org"])
+    try:
+        unknown = log.settle(sf, me["user"])
+        return undo_rows(sf, log, chosen(log, args), args) or int(unknown or log.damaged > 0)
+    finally:
+        log.close()
+
+
+def undo_rows(sf, log, moves, args):
+    if not moves:
+        earlier = any(e["state"] in undo_record.MOVED for e in log.entries.values()) and not args.only
+        print(f"Nothing left to undo{' from the last plan' if earlier else ''}.")
+        return 0
+    first = "undone" if args.write else "would go back"
+    count, off, stop = Counter(), Counter(), False
+    for eid, e in moves:
+        try:
+            kind, words = undo_one(sf, log, eid, e, args.write, off)
+        except Problem as p:
+            kind, words, stop = "not undone", f"{undo_record.named(e['record'])}: NOT UNDONE. {p}", p.stop
+        count[kind] += 1
+        print(words)
+        if stop:
+            break
+    print()
+    for name, n in off.items():
+        print(clean(f"Expect this to fail for {report.count(n, 'record')}: {name}{report.OFF}"))
+    kinds = (first, "already back", "left for you", "not undone")
+    print(tally(count, kinds) if args.write else f"\nDry run. Nothing was written. {tally(count, kinds)}")
+    if count["would go back"]:
+        print("If that is right, run the same command again with --write.")
+    return 1 if count["left for you"] or count["not undone"] else 0
+
+
+def undo_one(sf, log, eid, e, write, off):
+    """Give one record back. Returns what happened, as a kind to count and words to print."""
+    kind = salesforce.kind_of(e["record"])
+    found = sf.find(kind, ["Name", "OwnerId"] + ["IsClosed"] * (kind == "Opportunity"), "Id", [e["record"]])
+    if not found:
+        raise Problem(undo_record.HIDDEN + " Run undo again as someone who can see it.")
+    row = found[0]
+    if row["OwnerId"] == e["old"]:
+        if write:
+            log.write(eid, state="undone")
+        return "already back", f"{undo_record.named(e['record'])}: already back with the old owner."
+    if e.get("found"):
+        return "left for you", (f"{undo_record.named(e['record'])}: LEFT FOR YOU. Salesforce never confirmed that this tool moved it, so someone may "
+                                "have done it by hand. Look at the record.")
+    if row["OwnerId"] != e["new"]:
+        raise Problem("Someone gave it another owner since, so it's left alone.")
+    if row.get("IsClosed"):
+        raise Problem("The deal was closed since, so it's left alone.")
+    people = jobs.by_id(sf.find("User", ["Name", "IsActive", "UserType"], "Id", [e["old"], e["new"]]))
+    name = {k: people[e[k]]["Name"] if e[k] in people else "someone you can't see" for k in ("old", "new")}
+    words = clean(f"{row['Name']} ({e['record']}): {name['new']} -> {name['old']}")
+    if not write:
+        if not jobs.works(people.get(e["old"])):
+            off[name["old"]] += 1
+        return "would go back", words
+    log.write(eid, state="undoing")
+    try:
+        sf.set_owner(kind, e["record"], e["old"])
+    except Problem as p:
+        log.write(eid, state="kept")
+        raise Problem(f"{p} {STAYS}", stop=p.stop) from None
+    log.write(eid, state="undone")
+    return "undone", f"{words}. Undone and checked."
+
+
 # --- command line --------------------------------------------------------------------------------------------
 
 def parser():
@@ -339,6 +438,12 @@ def parser():
     c.add_argument("--write", action="store_true", help="change the owners in Salesforce")
     c.add_argument("--undo-file", metavar="FILE", help="where to keep the undo record (default: undo.jsonl next to the plan)")
     c.set_defaults(run=cmd_apply)
+    c = sub.add_parser("undo", help="show what giving records back would change. With --write, try it. Salesforce normally refuses")
+    c.add_argument("file", metavar="UNDO.jsonl")
+    c.add_argument("--write", action="store_true", help="change the owners back in Salesforce")
+    c.add_argument("--all", action="store_true", help="also undo the moves of earlier plans")
+    c.add_argument("--only", nargs="+", metavar="ID", help="only these deals and accounts, from any plan")
+    c.set_defaults(run=cmd_undo)
     return p
 
 
