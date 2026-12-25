@@ -102,3 +102,8 @@ class CrmCase(unittest.TestCase):
     def log(self):
         with open(self.path("c/undo.jsonl"), encoding="utf-8") as f:
             return [json.loads(line) for line in f]
+
+    def undo(self, *flags):
+        self.fake.writes.clear()
+        self.code, self.out = self.run_cmd("undo", self.path("c/undo.jsonl"), *flags)
+        return self.out
