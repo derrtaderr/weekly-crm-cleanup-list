@@ -30,10 +30,15 @@ from salesforce import Problem, Unknown, clean
 
 def cmd_list(args):
     out = {name: os.path.join(args.out, name) for name in ("list.md", "owner_plan.csv", "left_behind.csv", "last_run.json")}
-    for name, start in (("list.md", report.TITLE), ("owner_plan.csv", report.PLAN), ("left_behind.csv", report.LEFT)):
-        if not files.ours(out[name], start):
-            raise Problem(f"{out[name]} is there already and wasn't made by this tool. Use another folder.")
-    approved = os.path.exists(out["owner_plan.csv"]) and any((r["approve"] or "").strip() for _, r in files.read_csv(out["owner_plan.csv"], report.PLAN, ""))
+    if not files.ours(out["list.md"], report.TITLE):
+        raise not_ours(out["list.md"])
+    earlier = {}
+    for name, columns in (("owner_plan.csv", report.PLAN), ("left_behind.csv", report.LEFT)):
+        try:
+            earlier[name] = files.read_csv(out[name], columns, "") if os.path.exists(out[name]) else []
+        except files.WrongFile:
+            raise not_ours(out[name]) from None
+    approved = any((r["approve"] or "").strip() for _, r in earlier["owner_plan.csv"])
     sf = salesforce.connect()
     me = sf.whoami()
     last = weekly.load(out["last_run.json"], me["org"], args.today)
@@ -53,6 +58,10 @@ def cmd_list(args):
         plan = out["owner_plan.csv"]
         print(f"To give records a new owner, type yes next to them in {plan}. Then run:\npython3 cleanup.py apply {shlex.quote(plan)}")
     return 0
+
+
+def not_ours(path):
+    return Problem(f"{path} is there already and wasn't made by this tool. Use another folder.")
 
 
 def keep_aside(path):

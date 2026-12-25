@@ -11,6 +11,11 @@ class ReportCase(CrmCase):
         self.bo = self.user("Bo Diaz")
         self.ana = self.gone("Ana Ortiz")
 
+    def put(self, name, text):
+        os.makedirs(self.path("c"), exist_ok=True)
+        with open(self.path(f"c/{name}"), "w", encoding="utf-8") as f:
+            f.write(text)
+
 
 class PlanFileTests(ReportCase):
     def test_one_row_for_each_record_of_someone_who_left(self):
@@ -185,11 +190,6 @@ class LeftBehindFileTests(ReportCase):
 
 
 class EarlierFilesTests(ReportCase):
-    def put(self, name, text):
-        os.makedirs(self.path("c"), exist_ok=True)
-        with open(self.path(f"c/{name}"), "w", encoding="utf-8") as f:
-            f.write(text)
-
     def test_a_file_this_tool_did_not_make_is_never_replaced(self):
         self.account("Harbor", self.ana)
         for name, text in (("list.md", "# My notes\n"), ("owner_plan.csv", "name,phone\nx,1\n"), ("left_behind.csv", "still_with,notes\n"),
@@ -247,6 +247,39 @@ class NextStepTests(CrmCase):
         self.assertIn(f"To give records a new owner, type yes next to them in {self.path('c/owner_plan.csv')}. Then run:\n"
                       f"python3 cleanup.py apply {self.path('c/owner_plan.csv')}\n", said)
         self.assertIn("To move any of these, type yes next to them in owner_plan.csv.", self.text("list.md"))
+
+
+class SpreadsheetFileTests(ReportCase):
+    """What a spreadsheet does to a file doesn't make it someone else's. `list` takes back whatever `apply` takes."""
+
+    def setUp(self):
+        super().setUp()
+        self.account("Harbor", self.ana)
+        self.org.add("Contact", Name="Dee", OwnerId=self.ana)
+        self.list("2026-12-14")
+
+    def test_added_columns_and_empty_ones_at_the_end(self):
+        for name in ("owner_plan.csv", "left_behind.csv"):
+            head, *rows = self.text(name).splitlines()
+            for extra in (",my notes", ",,,", ";"):
+                with self.subTest(name=name, extra=extra):
+                    lines = [head + extra] + [r + "," * extra.count(",") for r in rows]
+                    self.put(name, "\n".join(lines if extra != ";" else [x.replace(",", ";") for x in [head] + rows]))
+                    self.list()
+                    self.assertEqual(self.code, 0, self.out)
+
+    def test_another_text_format_is_called_that(self):
+        for name in ("owner_plan.csv", "left_behind.csv"):
+            for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+                with self.subTest(name=name, encoding=encoding):
+                    text = self.text(name)
+                    with open(self.path(f"c/{name}"), "wb") as f:
+                        f.write(text.encode(encoding))
+                    self.list()
+                    self.assertEqual(self.code, 1)
+                    self.assertIn(f"{name} was saved in another text format. Save it again as CSV UTF-8.", self.out)
+                    self.assertNotIn("wasn't made by this tool", self.out)
+                    self.put(name, text)
 
 
 if __name__ == "__main__":
