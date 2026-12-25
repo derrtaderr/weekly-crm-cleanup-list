@@ -191,11 +191,11 @@ class Crm:
         for a in sorted(self.accounts.values(), key=lambda a: (a["CreatedDate"], a["Id"])):
             domain, name = site(a["Website"]), name_key(a["Name"])
             same_site, same_name = at_site.setdefault(domain, []), named.setdefault(name, [])
-            other = next((o for o in same_site if domain), None)
+            other = next((o for o in same_site if domain and not self._family(a, o)), None)
             if other:
                 found.append(Twin(a, other, "likely", f"Same website domain ({domain})."))
             else:
-                other = next((o for o in same_name if name and not self._clash(domain, site(o["Website"]))), None)
+                other = next((o for o in same_name if name and not self._family(a, o) and not self._clash(domain, site(o["Website"]))), None)
                 if other:
                     found.append(Twin(a, other, "possible", "Same name, and their websites don't say they are two companies."))
             same_site.append(a)
@@ -206,3 +206,21 @@ class Crm:
     def _clash(a, b):
         """Whether two websites say these are two companies. A part of one website, like shop.acme.com, doesn't."""
         return bool(a and b) and not f".{a}".endswith(f".{b}") and not f".{b}".endswith(f".{a}")
+
+    def _family(self, a, b):
+        """Whether two accounts were linked on purpose: one is above the other, or they share a top parent under two names."""
+        above_a, above_b = self._above(a), self._above(b)
+        if a["Id"] in above_b or b["Id"] in above_a:
+            return True
+        return bool(above_a and above_b) and above_a[-1] == above_b[-1] and name_key(a["Name"]) != name_key(b["Name"])
+
+    def _above(self, account):
+        """The ids of an account's parent, its parent's parent and so on."""
+        ids = []
+        while account and account["ParentId"] and account["ParentId"] not in ids:
+            ids.append(account["ParentId"])
+            account = self.accounts.get(ids[-1])
+        return ids
+
+    def open_deals(self, account_id):
+        return len(self.deals_at.get(account_id, ()))
