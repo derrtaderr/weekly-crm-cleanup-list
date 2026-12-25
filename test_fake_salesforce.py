@@ -178,5 +178,24 @@ class OwnerChangeTests(FakeCase):
         self.assertEqual(self.patch("Account", self.acct, {"OwnerId": self.new}), (204, ""))
 
 
+class WhoTests(FakeCase):
+    def ask(self, token):
+        body = ('<?xml version="1.0"?><e:Envelope xmlns:e="http://schemas.xmlsoap.org/soap/envelope/" '
+                'xmlns="urn:partner.soap.sforce.com"><e:Header><SessionHeader><sessionId>'
+                f'{token}</sessionId></SessionHeader></e:Header><e:Body><getUserInfo/></e:Body></e:Envelope>')
+        return self.call("POST", "/services/Soap/u/68.0", body, headers={"Content-Type": "text/xml", "SOAPAction": "getUserInfo"})
+
+    def test_user_info_names_the_org(self):
+        status, body = self.ask(self.org.token)
+        self.assertEqual(status, 200)
+        self.assertIn(f"<organizationId>{self.org.id}</organizationId>", body)
+        self.assertIn(f"<userId>{self.org.user_id}</userId>", body)
+
+    def test_a_bad_session_is_a_fault(self):
+        status, body = self.ask("nope")
+        self.assertEqual(status, 500)
+        self.assertIn("<faultcode>sf:INVALID_SESSION_ID</faultcode>", body)
+
+
 if __name__ == "__main__":
     unittest.main()
