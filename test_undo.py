@@ -260,5 +260,35 @@ class UnknownUndoTests(UndoCase):
         self.assertEqual((self.code, self.fake.writes, self.state(self.acct)), (0, [], ["undone"]))
 
 
+class UndoReadBackTests(UndoCase):
+    """Salesforce said yes, but the record can't be read again. That's not "not undone", and not checked either."""
+
+    def setUp(self):
+        super().setUp()
+        self.allow()
+
+    def test_it_stays_open_until_someone_can_look(self):
+        for hide in (lambda: self.fake.answer_next("GET", 503, "busy"), lambda: self.org.hide(self.acct)):
+            with self.subTest():
+                self.org.get("Account", self.acct)["OwnerId"] = self.mia
+                self.approve_again()
+                self.fake.on_write = hide
+                said = self.undo("--write", "--only", self.acct)
+                self.fake.on_write = lambda: None
+                self.assertEqual((self.code, self.state(self.acct)[-1]), (1, "undoing"), said)
+                self.assertIn("UNKNOWN. Salesforce took the change, but the record can't be read again to check it.", said)
+                self.assertNotIn("NOT UNDONE", said)
+                self.org.hidden.clear()
+                self.undo("--write", "--only", self.acct)
+                self.assertEqual((self.code, self.fake.writes, self.state(self.acct)[-1]), (0, [], "undone"), self.out)
+
+    def approve_again(self):
+        """Move the account once more if an earlier round gave it back."""
+        if self.state(self.acct)[-1] == "undone":
+            self.org.get("Account", self.acct)["OwnerId"] = self.ana
+            self.apply("--write")
+            self.assertEqual(self.code, 0, self.out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -436,7 +436,13 @@ def undo_one(sf, log, eid, e, write, off):
         raise
     except Problem as p:
         raise Problem(f"{p} {STAYS}", stop=p.stop) from None
-    if undo_record.owner_of(sf, e["record"]) not in (e["old"], None):
+    try:
+        now = undo_record.owner_of(sf, e["record"])
+    except Problem:
+        now = None
+    if not now:
+        raise Unknown(f"Salesforce took the change, but the record can't be read again to check it. Run the same command again. {log.keep()}")
+    if now != e["old"]:
         log.write(eid, state="kept")
         raise Problem("Salesforce took the change, but the record doesn't show the old owner. Look at the record.")
     save_done(log, eid, state="undone")
