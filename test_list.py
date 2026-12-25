@@ -146,5 +146,36 @@ class LeftBehindTests(CrmCase):
         self.assertEqual((crm.left_behind(crm.handovers()), self.fake.hits), ({}, asked))
 
 
+class StaleDealTests(CrmCase):
+    def questions(self):
+        return {s.row["Name"]: s.question for s in self.read().stale()}
+
+    def test_past_its_close_date_is_stale_and_today_is_not(self):
+        for name, date in (("yesterday", "2026-12-20"), ("today", "2026-12-21"), ("tomorrow", "2026-12-22")):
+            self.deal(name, CloseDate=date)
+        self.deal("won", CloseDate="2026-01-01", IsClosed=True, IsWon=True)
+        self.assertEqual(set(self.questions()), {"yesterday"})
+
+    def test_the_question_depends_on_the_last_activity(self):
+        for name, last in (("yesterday", "2026-12-20"), ("next week", "2026-12-28"), ("30 days", "2026-11-21"), ("31 days", "2026-11-20"),
+                           ("never", None)):
+            self.deal(name, CloseDate="2026-12-01", LastActivityDate=last)
+        new, alive = "What is the new close date?", "Is this still alive?"
+        self.assertEqual(self.questions(), {"yesterday": new, "next week": new, "30 days": new, "31 days": f"No activity in 30 days. {alive}",
+                                            "never": f"No activity was ever logged. {alive}"})
+
+    def test_they_come_by_rep_with_the_oldest_first(self):
+        cy, bo = self.user("Cy"), self.user("Bo")
+        for name, owner, date in (("a", cy, "2026-12-01"), ("b", bo, "2026-12-02"), ("c", bo, "2026-11-01")):
+            self.deal(name, None, owner, CloseDate=date)
+        self.assertEqual([(s.rep["Name"], s.row["Name"], s.days) for s in self.read().stale()], [("Bo", "c", 50), ("Bo", "b", 19), ("Cy", "a", 20)])
+
+    def test_a_stale_deal_of_someone_who_left_is_marked_so_it_is_shown_once(self):
+        self.deal("hers", None, self.gone("Ana"), CloseDate="2026-12-01")
+        self.deal("his", None, self.user("Bo"), CloseDate="2026-12-01")
+        crm = self.read()
+        self.assertEqual({s.row["Name"]: s.owner_left for s in crm.stale()}, {"hers": True, "his": False})
+
+
 if __name__ == "__main__":
     unittest.main()

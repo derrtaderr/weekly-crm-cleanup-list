@@ -1,8 +1,10 @@
 """What is wrong in the CRM: records of people who left, stale deals, likely duplicate accounts. Reads only."""
+import datetime as dt
 from dataclasses import dataclass
 
 DEAL = ["Name", "AccountId", "OwnerId", "StageName", "Amount", "CloseDate", "LastActivityDate", "CreatedDate"]
 ACCOUNT = ["Name", "Website", "ParentId", "OwnerId", "LastActivityDate", "CreatedDate"]
+RECENT = 30  # days
 USER = ["Name", "IsActive", "UserType", "ManagerId"]
 
 
@@ -16,8 +18,23 @@ class Handover:
     why: str
 
 
+@dataclass
+class Stale:
+    """An open deal whose close date has passed."""
+    row: dict
+    rep: dict  # None if you can't see who owns it
+    days: int  # since the close date
+    question: str
+    owner_left: bool  # shown with the person who left, not with the reps
+
+
 def by_id(rows):
     return {r["Id"]: r for r in rows}
+
+
+def day(text):
+    """The date at the start of a Salesforce date or time."""
+    return dt.date.fromisoformat(text[:10])
 
 
 def by_name(row):
@@ -105,3 +122,20 @@ class Crm:
             for r in sorted(rows, key=by_name):
                 out[r["OwnerId"]].append((what, r))
         return out
+
+    def stale(self):
+        """Every open deal past its close date, by rep, oldest first."""
+        found = []
+        for d in self.deals.values():
+            days = (self.today - day(d["CloseDate"])).days if d["CloseDate"] else 0
+            if days > 0:
+                rep = self.users.get(d["OwnerId"])
+                found.append(Stale(d, rep, days, self._question(d["LastActivityDate"]), left(rep)))
+        return sorted(found, key=lambda s: (by_name(s.rep or {"Name": "", "Id": ""}), -s.days, by_name(s.row)))
+
+    def _question(self, last):
+        if not last:
+            return "No activity was ever logged. Is this still alive?"
+        if (self.today - day(last)).days > RECENT:
+            return f"No activity in {RECENT} days. Is this still alive?"
+        return "What is the new close date?"
