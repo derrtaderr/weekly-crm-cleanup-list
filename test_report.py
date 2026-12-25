@@ -238,5 +238,16 @@ class EarlierFilesTests(ReportCase):
             self.fake.rest = real
 
 
+class NextStepTests(CrmCase):
+    def test_it_says_how_to_go_on_when_there_is_something_to_approve(self):
+        said = self.list()
+        self.assertNotIn("type yes", said + self.text("list.md"))
+        self.account("Copper", self.gone("Ana", ManagerId=self.user("Mia")))
+        said = self.list()
+        self.assertIn(f"To give records a new owner, type yes next to them in {self.path('c/owner_plan.csv')}. Then run:\n"
+                      f"python3 cleanup.py apply {self.path('c/owner_plan.csv')}\n", said)
+        self.assertIn("To move any of these, type yes next to them in owner_plan.csv.", self.text("list.md"))
+
+
 if __name__ == "__main__":
     unittest.main()
