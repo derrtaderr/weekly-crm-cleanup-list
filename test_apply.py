@@ -253,5 +253,58 @@ class DryRunFirstTests(ApplyCase):
             self.assertRegex(f.read(), r"^[0-9a-f]{64}\n$")
 
 
+class ReadBackTests(ApplyCase):
+    """Written is not the same as right: each record is read again before it's called checked."""
+
+    def not_checked(self, *words, row=None):
+        self.write()
+        self.assertEqual(self.code, 1, self.out)
+        line = next(x for x in self.out.splitlines() if "MOVED BUT NOT CHECKED" in x)
+        self.assertRegex(line, r"^Line \d, (deal|account) \w{18}: ")
+        for w in words:
+            self.assertIn(w, line)
+        self.assertIn("1 not checked", self.out)
+
+    def on_write(self, change):
+        real = self.fake.change
+
+        def and_then(*args):
+            real(*args)
+            change()
+        self.fake.change = and_then
+
+    def test_automation_that_gives_it_to_someone_else(self):
+        self.approve("Copper")
+        self.on_write(lambda: self.org.get("Account", self.acct).update(OwnerId=self.bo))
+        self.not_checked("it has another owner than the one it was given")
+
+    def test_automation_that_changes_the_deal(self):
+        self.approve("Renewal")
+        for field, value, said in (("StageName", "Negotiation", "its stage changed"), ("Amount", 1.0, "its amount changed"),
+                                   ("CloseDate", "2027-05-05", "its close date changed")):
+            with self.subTest(field=field):
+                deal = self.org.get("Opportunity", self.deal_id)
+                old = dict(deal)
+                self.on_write(lambda f=field, v=value: deal.update({f: v}))
+                self.not_checked(said)
+                deal.update(old)
+
+    def test_automation_that_moves_an_accounts_open_deals(self):
+        deal = self.deal("Side deal", self.acct, self.bo)
+        self.approve("Copper", new_owner=self.mia)
+        self.on_write(lambda: self.org.get("Opportunity", deal).update(OwnerId=self.mia))
+        self.not_checked("1 of its open deals changed owner too")
+
+    def test_a_record_that_can_not_be_read_any_more(self):
+        self.approve("Copper")
+        self.on_write(lambda: self.org.hide(self.acct))
+        self.not_checked("it can't be read any more")
+
+    def test_a_read_that_fails(self):
+        self.approve("Copper")
+        self.on_write(lambda: self.fake.answer_next("GET", 403, [{"errorCode": "REQUEST_LIMIT_EXCEEDED", "message": ""}]))
+        self.not_checked("request limit")
+
+
 if __name__ == "__main__":
     unittest.main()

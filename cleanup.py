@@ -215,7 +215,45 @@ def dry_run(sf, approved):
     return 1 if count["skipped"] or count["not possible"] else 0
 
 
-KINDS = ("moved", "already done", "skipped", "not done")
+WATCHED = {"StageName": "stage", "Amount": "amount", "CloseDate": "close date"}
+KINDS = ("moved", "not checked", "already done", "skipped", "not done")
+
+
+class Before:
+    """What should not change when a record gets a new owner."""
+
+    def __init__(self, sf, kind, rid):
+        self.sf, self.kind, self.id = sf, kind, rid
+        self.fields = list(WATCHED) if kind == "Opportunity" else []
+        self.record, self.deals = self._look()
+
+    def _look(self):
+        rows = self.sf.find(self.kind, ["OwnerId"] + self.fields, "Id", [self.id])
+        deals = self.sf.find("Opportunity", ["OwnerId"], "AccountId", [self.id], also="IsClosed = false") if self.kind == "Account" else []
+        return rows and rows[0], {d["Id"]: d["OwnerId"] for d in deals}
+
+    def wrong(self, owner):
+        """What isn't right after the write. Empty means the new owner shows and nothing else moved."""
+        now, deals = self._look()
+        if not now:
+            return ["it can't be read any more"]
+        out = [] if now["OwnerId"] == owner else ["it has another owner than the one it was given"]
+        out += [f"its {name} changed" for f, name in WATCHED.items() if f in self.fields and now[f] != self.record[f]]
+        moved = sum(d in deals and deals[d] != was for d, was in self.deals.items())
+        return out + ([f"{moved} of its open deals changed owner too"] if moved else [])
+
+
+def move_row(sf, move):
+    """Write one checked row and read it back. Returns what happened, as a kind to count and words to print."""
+    before = Before(sf, move.kind, move.id)
+    sf.set_owner(move.kind, move.id, move.new["Id"])
+    try:
+        wrong = before.wrong(move.new["Id"])
+    except Problem as e:
+        wrong = [str(e).rstrip(".")]
+    if wrong:
+        return "not checked", f"MOVED BUT NOT CHECKED: {'; '.join(wrong)}. Automation in your org may have done this. Look at the record."
+    return "moved", "Moved and checked."
 
 
 def write_rows(sf, approved):
@@ -228,8 +266,8 @@ def write_rows(sf, approved):
             if move.done:
                 kind, words = "already done", f"{move}."
             else:
-                sf.set_owner(move.kind, move.id, move.new["Id"])
-                kind, words = "moved", f"{move}. Moved and checked."
+                kind, words = move_row(sf, move)
+                words = f"{move}. {words}" if kind == "moved" else f"{place(line, row)}: {words}"
         except Skip as e:
             kind, words = "skipped", f"{place(line, row)}: SKIPPED. {e}"
         except Problem as e:
@@ -241,7 +279,7 @@ def write_rows(sf, approved):
             print(f"Stopped here. {report.count(left, 'row')} {'was' if left == 1 else 'were'} not tried.")
             break
     print(f"\n{tally(count, KINDS)}")
-    if count["moved"]:
+    if count["moved"] or count["not checked"]:
         print("Contacts, leads and tasks stay with the person who left. left_behind.csv names them.")
     return 1 if set(count) - {"moved", "already done"} else 0
 
