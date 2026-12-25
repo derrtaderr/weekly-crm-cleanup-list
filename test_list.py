@@ -394,6 +394,12 @@ class FrozenLoginTests(CrmCase):
         self.assertEqual(self.suggested("Account"), "Mia", "a missing row is normal and doesn't say someone is frozen")
         self.assertEqual(self.said(), [self.LINE.format("this login", "Mia")])
 
+    def test_only_the_one_without_a_row_is_named_when_two_are_looked_up_together(self):
+        for owner in (self.bo, self.vera):
+            self.deal("Renewal", self.account("Copper", owner), self.ana)
+        self.no_row(self.vera)
+        self.assertEqual(self.said(), [self.LINE.format("this login", "Vera")])
+
     def test_someone_who_is_not_suggested_is_not_named(self):
         self.account("Harbor", self.ana)
         self.account("Copper", self.bo)
